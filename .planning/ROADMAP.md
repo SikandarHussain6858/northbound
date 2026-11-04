@@ -6,7 +6,7 @@ Deliver a complete marketplace for discovering, viewing, and booking hostels, st
 
 ## Phases
 
-- [ ] **Phase 1: Landing Page** - Hero search, featured listings, category filters, value props, and booking entry points.
+- [x] **Phase 1: Landing Page** - Hero search, featured listings, category filters, value props, and booking entry points.
 - [ ] **Phase 2: Hostel Details & Search Results** - Search filtering, map view, and detailed property pages with room types.
 - [ ] **Phase 3: Booking Flow & Checkout** - Room reservation workflow, guest details, and booking confirmation.
 
@@ -24,9 +24,9 @@ Deliver a complete marketplace for discovering, viewing, and booking hostels, st
 **Plans**: 3 plans
 
 Plans:
-- [ ] 01-01: Project Foundation, Design System Tokens & Hero Search Section
-- [ ] 01-02: Mock Data Engine, Category Filter Chips & Featured Hostels Grid
-- [ ] 01-03: Trust Pillars, Social Proof Testimonials & Comprehensive Footer
+- [x] 01-01: Project Foundation, Design System Tokens & Hero Search Section
+- [x] 01-02: Mock Data Engine, Category Filter Chips & Featured Hostels Grid
+- [x] 01-03: Trust Pillars, Social Proof Testimonials & Comprehensive Footer
 
 ### Phase 2: Hostel Details & Search Results
 **Goal**: Search results catalogue with faceted filtering, interactive map, and rich hostel detail pages.
