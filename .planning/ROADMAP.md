@@ -21,7 +21,12 @@ Deliver a complete marketplace for discovering, viewing, and booking hostels, st
   2. Featured hostels display pricing per night, rating, location, and key amenities in responsive cards.
   3. Interactive category chips filter or link to curated hostel collections (Student, Backpackers, Female Dorms, etc.).
   4. Brand value propositions and verified host trust signals are prominent.
-**Plans**: TBD
+**Plans**: 3 plans
+
+Plans:
+- [ ] 01-01: Project Foundation, Design System Tokens & Hero Search Section
+- [ ] 01-02: Mock Data Engine, Category Filter Chips & Featured Hostels Grid
+- [ ] 01-03: Trust Pillars, Social Proof Testimonials & Comprehensive Footer
 
 ### Phase 2: Hostel Details & Search Results
 **Goal**: Search results catalogue with faceted filtering, interactive map, and rich hostel detail pages.
