@@ -30,3 +30,4 @@ Progress: [████░░░░░░] 33% (Milestone 1)
 - [Phase 1]: Design system based on 8pt spacing grid, warm hospitality palette, and clear typography hierarchy.
 - [Phase 1 UI-SPEC]: Accent color #FD7444 strictly reserved for primary conversion actions ('Search Hostels', 'Book Bed').
 - [Phase 1 UI-SPEC]: Typography constrained to 4 sizes (16px, 14px, 24px, 40px) and 2 weights (400, 600).
+- [Phase 1 UI-REVIEW]: Conducted 6-pillar adversarial audit; remediated AI template tropes with authentic human voice, zero-alert interactive modals, strict 60/30/10 color balance, and lived-in hostel details.
