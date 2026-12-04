@@ -23,6 +23,7 @@ import { usePublicTrips } from './services/api';
 import { AdminLogin } from './components/admin/AdminLogin';
 import { AdminLayout } from './components/admin/AdminLayout';
 import { AdminBookingsView } from './components/admin/AdminBookingsView';
+import { AdminTripsView } from './components/admin/AdminTripsView';
 
 export const App: React.FC = () => {
   const [currentHash, setCurrentHash] = useState<string>(() => (typeof window !== 'undefined' ? window.location.hash : ''));
@@ -82,7 +83,27 @@ export const App: React.FC = () => {
     }
   };
 
-  // --- ROUTING BRANCH 1: ADMIN PANEL (Version 1 Step 1: Bookings Inbox) ---
+  // Deep-link support: /?trip=hunza-autumn scrolls to destinations and opens ReservationModal
+  useEffect(() => {
+    if (currentHash.startsWith('#/admin') || publicTrips.length === 0) return;
+    const searchTrip = new URLSearchParams(window.location.search).get('trip');
+    const hashQuery = currentHash.includes('?') ? currentHash.split('?')[1] : '';
+    const hashTrip = hashQuery ? new URLSearchParams(hashQuery).get('trip') : null;
+    const targetTripId = searchTrip || hashTrip;
+    if (!targetTripId) return;
+
+    const matched = publicTrips.find(
+      (t) => t.id.toLowerCase() === targetTripId.toLowerCase()
+    );
+    if (matched) {
+      setReservationTripId(matched.id);
+      setReservationModalOpen(true);
+      const el = document.getElementById('destinations');
+      if (el) el.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [publicTrips, currentHash]);
+
+  // --- ROUTING BRANCH 1: ADMIN PANEL ---
   if (currentHash.startsWith('#/admin')) {
     if (currentHash === '#/admin/login') {
       return <AdminLogin onLoginSuccess={() => (window.location.hash = '#/admin')} />;
@@ -90,7 +111,7 @@ export const App: React.FC = () => {
 
     return (
       <AdminLayout activeRoute={currentHash}>
-        <AdminBookingsView />
+        {currentHash === '#/admin/trips' ? <AdminTripsView /> : <AdminBookingsView />}
       </AdminLayout>
     );
   }

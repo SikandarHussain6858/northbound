@@ -12,7 +12,7 @@ This roadmap tracks completed work and lays out the exact step-wise plan for the
 
 ---
 
-## Phase 2 (Version 2) — Replacing Google Forms & Google Sheets `[NEXT]`
+## Phase 2 (Version 2) — Replacing Google Forms & Google Sheets `[COMPLETED ✅]`
 **Goal:** Launching a trip on the website becomes your registration form, with direct shareable links, 1-click Passenger Manifest exports, and an optional Google Sheets mirror.
 
 ### Deliverables
@@ -33,7 +33,7 @@ This roadmap tracks completed work and lays out the exact step-wise plan for the
 
 ---
 
-## Phase 3 (Version 3) — Fast Payment Verification, Automated Emails & WhatsApp Handoff
+## Phase 3 (Version 3) — Fast Payment Verification, Automated Emails & WhatsApp Handoff `[NEXT]`
 **Goal:** Cut manual WhatsApp/bank cross-checking to one click, automate Pending & Confirmed emails, and streamline WhatsApp Group onboarding safely within Meta's rules.
 
 ### Deliverables

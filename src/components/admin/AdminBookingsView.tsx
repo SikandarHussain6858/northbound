@@ -8,7 +8,8 @@ import {
   Eye,
   AlertCircle,
   CheckCircle2,
-  RefreshCw
+  RefreshCw,
+  Download
 } from 'lucide-react';
 import { api, BookingCounts, notifyTripsRefresh, usePublicTrips } from '../../services/api';
 import { Booking, BookingStatus } from '../../types/booking';
@@ -291,6 +292,17 @@ export const AdminBookingsView: React.FC = () => {
                 </option>
               ))}
             </select>
+
+            {tripFilter !== 'All' && (
+              <button
+                onClick={() => void api.downloadTripManifestCsv(tripFilter)}
+                className="inline-flex items-center space-x-1.5 px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-semibold transition-colors"
+                title="Export Passenger Manifest CSV for this expedition"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Export Manifest CSV</span>
+              </button>
+            )}
 
             {/* Status Filter */}
             <select

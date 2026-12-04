@@ -2,7 +2,7 @@ import express, { type Request, type Response, type NextFunction } from 'express
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { initDatabase } from './db.js';
-import { createTripsRouter } from './routes/trips.js';
+import { createTripsRouter, createAdminTripsRouter } from './routes/trips.js';
 import { createPublicBookingsRouter, createAdminBookingsRouter } from './routes/bookings.js';
 import { createAuthRouter } from './routes/auth.js';
 
@@ -26,6 +26,7 @@ export function createApp(dbPath?: string) {
   app.use('/api/trips', createTripsRouter(db));
   app.use('/api/bookings', createPublicBookingsRouter(db));
   app.use('/api/admin', createAuthRouter(db));
+  app.use('/api/admin/trips', createAdminTripsRouter(db));
   app.use('/api/admin/bookings', createAdminBookingsRouter(db));
 
   // Unknown API route handler

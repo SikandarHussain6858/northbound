@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   CalendarCheck,
+  Compass,
   ExternalLink,
   LogOut,
   X,
@@ -31,6 +32,12 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
       path: '#/admin/bookings',
       icon: CalendarCheck,
       badge: pendingBookingsCount > 0 ? pendingBookingsCount : undefined
+    },
+    {
+      id: 'trips',
+      label: 'Trips & Expeditions',
+      path: '#/admin/trips',
+      icon: Compass
     }
   ];
 

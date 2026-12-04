@@ -159,6 +159,88 @@ export const api = {
       true
     );
     return res.booking;
+  },
+
+  async getAdminTrips(): Promise<Trip[]> {
+    const data = await request<{ trips: Trip[] }>('/admin/trips', {}, true);
+    return data.trips;
+  },
+
+  async createAdminTrip(payload: Partial<Trip>): Promise<Trip> {
+    const data = await request<{ trip: Trip }>(
+      '/admin/trips',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      },
+      true
+    );
+    window.dispatchEvent(new Event(TRIPS_REFRESH_EVENT));
+    return data.trip;
+  },
+
+  async updateAdminTrip(id: string, payload: Partial<Trip>): Promise<Trip> {
+    const data = await request<{ trip: Trip }>(
+      `/admin/trips/${encodeURIComponent(id)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload)
+      },
+      true
+    );
+    window.dispatchEvent(new Event(TRIPS_REFRESH_EVENT));
+    return data.trip;
+  },
+
+  async updateAdminTripStatus(id: string, status: Trip['status']): Promise<Trip> {
+    const data = await request<{ trip: Trip }>(
+      `/admin/trips/${encodeURIComponent(id)}/status`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ status })
+      },
+      true
+    );
+    window.dispatchEvent(new Event(TRIPS_REFRESH_EVENT));
+    return data.trip;
+  },
+
+  async deleteAdminTrip(id: string): Promise<void> {
+    await request<{ deleted: boolean }>(
+      `/admin/trips/${encodeURIComponent(id)}`,
+      { method: 'DELETE' },
+      true
+    );
+    window.dispatchEvent(new Event(TRIPS_REFRESH_EVENT));
+  },
+
+  async downloadTripManifestCsv(id: string): Promise<void> {
+    const token = getStoredToken();
+    const response = await fetch(`/api/admin/trips/${encodeURIComponent(id)}/manifest.csv`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {}
+    });
+    if (!response.ok) {
+      if (response.status === 401) {
+        window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
+      }
+      let message = 'Failed to export manifest CSV.';
+      try {
+        const errData = (await response.json()) as { error?: string };
+        if (errData.error) message = errData.error;
+      } catch {
+        // Ignore non-JSON error
+      }
+      throw new ApiError(response.status, message);
+    }
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `manifest-${id}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
   }
 };
 

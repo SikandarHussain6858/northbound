@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   Plus,
   MapPin,
@@ -9,14 +9,17 @@ import {
   Edit2,
   Trash2,
   Compass,
-  Wallet
+  Wallet,
+  Link2,
+  Download
 } from 'lucide-react';
-import { useTrips, useTripProfitLoss, store } from '../../data/store';
+import { useTripProfitLoss } from '../../data/store';
+import { api, ApiError } from '../../services/api';
 import { Trip, TripStatus } from '../../types/trip';
 import { TripFormModal } from './TripFormModal';
 
 export const AdminTripsView: React.FC = () => {
-  const trips = useTrips();
+  const [trips, setTrips] = useState<Trip[]>([]);
   const tripProfitLossList = useTripProfitLoss();
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<'All' | TripStatus>('All');
@@ -28,6 +31,19 @@ export const AdminTripsView: React.FC = () => {
   // Deletion Confirmation Modal State
   const [deleteCandidate, setDeleteCandidate] = useState<Trip | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
+
+  const loadTrips = useCallback(async () => {
+    try {
+      const data = await api.getAdminTrips();
+      setTrips(data);
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : 'Failed to load expeditions.');
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadTrips();
+  }, [loadTrips]);
 
   const filteredTrips = trips.filter((t) => {
     const matchesSearch =
@@ -48,28 +64,67 @@ export const AdminTripsView: React.FC = () => {
     setIsModalOpen(true);
   };
 
-  const handleSaveTrip = (saved: Trip) => {
-    store.saveTrip(saved);
-    showNotice(`Trip "${saved.title}" successfully saved and synchronized!`);
+  const handleSaveTrip = async (saved: Trip) => {
+    try {
+      if (editingTrip) {
+        await api.updateAdminTrip(editingTrip.id, saved);
+      } else {
+        await api.createAdminTrip(saved);
+      }
+      await loadTrips();
+      showNotice(`Trip "${saved.title}" successfully saved and synchronized!`);
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : 'Failed to save trip.');
+    }
   };
 
-  const handleTogglePublish = (trip: Trip) => {
+  const handleTogglePublish = async (trip: Trip) => {
     const newStatus: TripStatus = trip.status === 'Published' ? 'Draft' : 'Published';
-    store.saveTrip({ ...trip, status: newStatus });
-    showNotice(
-      `Trip "${trip.title}" is now ${newStatus}. ${
-        newStatus === 'Published'
-          ? 'It is now visible on the public website.'
-          : 'It has been hidden from the public website.'
-      }`
-    );
+    try {
+      await api.updateAdminTripStatus(trip.id, newStatus);
+      await loadTrips();
+      showNotice(
+        `Trip "${trip.title}" is now ${newStatus}. ${
+          newStatus === 'Published'
+            ? 'It is now visible on the public website.'
+            : 'It has been hidden from the public website.'
+        }`
+      );
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : 'Failed to update trip status.');
+    }
   };
 
-  const confirmDelete = () => {
-    if (deleteCandidate) {
-      store.deleteTrip(deleteCandidate.id);
+  const confirmDelete = async () => {
+    if (!deleteCandidate) return;
+    try {
+      await api.deleteAdminTrip(deleteCandidate.id);
+      await loadTrips();
       showNotice(`Trip "${deleteCandidate.title}" has been deleted.`);
+    } catch (err) {
+      const msg = err instanceof ApiError ? err.message : 'Failed to delete trip.';
+      showNotice(msg);
+    } finally {
       setDeleteCandidate(null);
+    }
+  };
+
+  const handleCopyBookingLink = async (trip: Trip) => {
+    const url = `${window.location.origin}/?trip=${encodeURIComponent(trip.id)}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      showNotice(`Copied booking link for "${trip.title}": ${url}`);
+    } catch {
+      showNotice(`Booking link: ${url}`);
+    }
+  };
+
+  const handleExportManifest = async (trip: Trip) => {
+    try {
+      await api.downloadTripManifestCsv(trip.id);
+      showNotice(`Exported passenger manifest CSV for "${trip.title}".`);
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : 'Failed to export manifest CSV.');
     }
   };
 
@@ -325,6 +380,20 @@ export const AdminTripsView: React.FC = () => {
                       {/* Actions */}
                       <td className="px-5 py-4 text-right">
                         <div className="flex items-center justify-end space-x-1.5">
+                          <button
+                            onClick={() => handleCopyBookingLink(trip)}
+                            title="Copy Direct Booking Link"
+                            className="p-1.5 text-slate-500 hover:text-indigo-700 hover:bg-indigo-50 rounded-lg transition-colors"
+                          >
+                            <Link2 className="w-4 h-4" />
+                          </button>
+                          <button
+                            onClick={() => handleExportManifest(trip)}
+                            title="Export Passenger Manifest CSV"
+                            className="p-1.5 text-slate-500 hover:text-emerald-700 hover:bg-emerald-50 rounded-lg transition-colors"
+                          >
+                            <Download className="w-4 h-4" />
+                          </button>
                           <button
                             onClick={() => {
                               window.location.hash = `#/admin/finance?tripId=${trip.id}`;

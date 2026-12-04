@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import crypto from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
+import { syncBookingToSheets } from '../services/sheetsSync.js';
 import type { BookingStatus, CustomAnswer } from '../../src/types/booking.js';
 import {
   getLiveTripById,
@@ -181,8 +182,11 @@ export function createPublicBookingsRouter(db: DatabaseSync): Router {
           .get(bookingId) as unknown as BookingRow;
         const updatedTrip = getLiveTripById(db, trip.id);
 
+        const booking = mapBookingRow(db, createdRow);
+        syncBookingToSheets('booking_created', booking);
+
         res.status(201).json({
-          booking: mapBookingRow(db, createdRow),
+          booking,
           tripSpotsLeft: updatedTrip?.spotsLeft ?? Math.max(0, trip.spotsLeft - numberOfParticipants)
         });
       } catch (innerErr) {
@@ -341,7 +345,10 @@ export function createAdminBookingsRouter(db: DatabaseSync): Router {
           .prepare('SELECT * FROM bookings WHERE id = ?')
           .get(existing.id) as unknown as BookingRow;
 
-        res.json({ booking: mapBookingRow(db, updated) });
+        const updatedBooking = mapBookingRow(db, updated);
+        syncBookingToSheets('booking_status_updated', updatedBooking);
+
+        res.json({ booking: updatedBooking });
       } catch (innerErr) {
         db.exec('ROLLBACK');
         throw innerErr;

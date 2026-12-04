@@ -1,5 +1,5 @@
 {
-  "name": "hostel-walah",
+  "name": "northbound-by-hbr",
   "private": true,
   "version": "0.1.0",
   "type": "module",
@@ -9,7 +9,9 @@
     "dev:server": "tsx watch --no-warnings server/index.ts",
     "build": "tsc && tsc -p tsconfig.server.json && vite build",
     "preview": "vite preview",
-    "test:api": "tsx --no-warnings scripts/test-api-v1.ts"
+    "test:api": "tsx --no-warnings scripts/test-api-v1.ts && tsx --no-warnings scripts/test-api-v2.ts",
+    "test:api:v1": "tsx --no-warnings scripts/test-api-v1.ts",
+    "test:api:v2": "tsx --no-warnings scripts/test-api-v2.ts"
   },
   "dependencies": {
     "@types/three": "^0.187.0",
