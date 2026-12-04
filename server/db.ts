@@ -128,6 +128,21 @@ export function initDatabase(dbPath?: string): DatabaseSync {
       error_message TEXT,
       created_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS customers (
+      id TEXT PRIMARY KEY,
+      full_name TEXT NOT NULL,
+      email TEXT NOT NULL UNIQUE,
+      phone_number TEXT,
+      source TEXT NOT NULL,
+      marketing_opt_in INTEGER NOT NULL DEFAULT 1,
+      trips_count INTEGER NOT NULL DEFAULT 0,
+      last_trip_id TEXT,
+      last_trip_title TEXT,
+      tags_json TEXT NOT NULL DEFAULT '[]',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
   `);
 
   // Idempotent Phase 3 column migrations
@@ -155,7 +170,60 @@ export function initDatabase(dbPath?: string): DatabaseSync {
   }
 
   seedDatabase(db);
+  backfillCustomersFromBookings(db);
   return db;
+}
+
+function backfillCustomersFromBookings(db: DatabaseSync): void {
+  const existingCount = (db.prepare('SELECT COUNT(*) AS count FROM customers').get() as { count: number }).count;
+  if (existingCount > 0) return;
+
+  const rows = db
+    .prepare(
+      `
+      SELECT customer_name, email, phone_number, trip_id, trip_title, booking_date
+      FROM bookings
+      WHERE booking_status != 'Cancelled'
+      ORDER BY booking_date ASC
+    `
+    )
+    .all() as Array<{
+      customer_name: string;
+      email: string;
+      phone_number: string;
+      trip_id: string;
+      trip_title: string;
+      booking_date: string;
+    }>;
+
+  for (const row of rows) {
+    const email = row.email.trim().toLowerCase();
+    if (!email) continue;
+    const now = row.booking_date || new Date().toISOString();
+    const existing = db.prepare('SELECT id, trips_count FROM customers WHERE email = ?').get(email) as
+      | { id: string; trips_count: number }
+      | undefined;
+    if (existing) {
+      db.prepare(
+        `
+        UPDATE customers
+        SET full_name = ?, phone_number = ?, trips_count = trips_count + 1,
+            last_trip_id = ?, last_trip_title = ?, updated_at = ?
+        WHERE id = ?
+      `
+      ).run(row.customer_name, row.phone_number, row.trip_id, row.trip_title, now, existing.id);
+    } else {
+      const id = `cust_${email.replace(/[^a-z0-9]/g, '_').slice(0, 32)}_${Date.now().toString(36)}`;
+      db.prepare(
+        `
+        INSERT INTO customers (
+          id, full_name, email, phone_number, source, marketing_opt_in,
+          trips_count, last_trip_id, last_trip_title, tags_json, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, 'booking', 1, 1, ?, ?, '[]', ?, ?)
+      `
+      ).run(id, row.customer_name, email, row.phone_number, row.trip_id, row.trip_title, now, now);
+    }
+  }
 }
 
 function seedDatabase(db: DatabaseSync): void {

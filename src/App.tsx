@@ -24,6 +24,7 @@ import { AdminLogin } from './components/admin/AdminLogin';
 import { AdminLayout } from './components/admin/AdminLayout';
 import { AdminBookingsView } from './components/admin/AdminBookingsView';
 import { AdminTripsView } from './components/admin/AdminTripsView';
+import { AdminAudienceView } from './components/admin/AdminAudienceView';
 
 export const App: React.FC = () => {
   const [currentHash, setCurrentHash] = useState<string>(() => (typeof window !== 'undefined' ? window.location.hash : ''));
@@ -111,7 +112,13 @@ export const App: React.FC = () => {
 
     return (
       <AdminLayout activeRoute={currentHash}>
-        {currentHash === '#/admin/trips' ? <AdminTripsView /> : <AdminBookingsView />}
+        {currentHash === '#/admin/trips' ? (
+          <AdminTripsView />
+        ) : currentHash === '#/admin/audience' ? (
+          <AdminAudienceView />
+        ) : (
+          <AdminBookingsView />
+        )}
       </AdminLayout>
     );
   }

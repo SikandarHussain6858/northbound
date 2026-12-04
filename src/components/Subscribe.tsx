@@ -1,17 +1,26 @@
 import React, { useState } from 'react';
+import { api } from '../services/api';
 
 export const Subscribe: React.FC = () => {
   const [email, setEmail] = useState('');
   const [isSubscribed, setIsSubscribed] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (email.trim()) {
+    if (!email.trim() || isSubmitting) return;
+    try {
+      setIsSubmitting(true);
+      await api.subscribeNewsletter(email.trim());
       setIsSubscribed(true);
       setTimeout(() => {
         setIsSubscribed(false);
         setEmail('');
       }, 4000);
+    } catch {
+      // Keep input for retry
+    } finally {
+      setIsSubmitting(false);
     }
   };
 

@@ -2,6 +2,7 @@ import React from 'react';
 import {
   CalendarCheck,
   Compass,
+  Users,
   ExternalLink,
   LogOut,
   X,
@@ -38,6 +39,12 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
       label: 'Trips & Expeditions',
       path: '#/admin/trips',
       icon: Compass
+    },
+    {
+      id: 'audience',
+      label: 'Audience & Marketing',
+      path: '#/admin/audience',
+      icon: Users
     }
   ];
 

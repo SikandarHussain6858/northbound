@@ -6,6 +6,11 @@ import { initDatabase } from './db.js';
 import { createTripsRouter, createAdminTripsRouter } from './routes/trips.js';
 import { createPublicBookingsRouter, createAdminBookingsRouter } from './routes/bookings.js';
 import { createAuthRouter } from './routes/auth.js';
+import {
+  createPublicSubscribersRouter,
+  createAdminCustomersRouter,
+  createAdminCampaignsRouter
+} from './routes/customers.js';
 import { createRequireAdminAuth } from './middleware/auth.js';
 
 export function createApp(dbPath?: string) {
@@ -27,9 +32,12 @@ export function createApp(dbPath?: string) {
 
   app.use('/api/trips', createTripsRouter(db));
   app.use('/api/bookings', createPublicBookingsRouter(db));
+  app.use('/api/subscribers', createPublicSubscribersRouter(db));
   app.use('/api/admin', createAuthRouter(db));
   app.use('/api/admin/trips', createAdminTripsRouter(db));
   app.use('/api/admin/bookings', createAdminBookingsRouter(db));
+  app.use('/api/admin/customers', createAdminCustomersRouter(db));
+  app.use('/api/admin/campaigns', createAdminCampaignsRouter(db));
 
   const requireAdminAuth = createRequireAdminAuth(db);
   app.get('/api/admin/uploads/receipts/:filename', requireAdminAuth, (req, res) => {

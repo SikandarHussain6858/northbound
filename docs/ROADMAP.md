@@ -56,7 +56,7 @@ This roadmap tracks completed work and lays out the exact step-wise plan for the
 
 ---
 
-## Phase 4 (Version 4) — Permanent Traveler Database & Marketing `[NEXT]`
+## Phase 4 (Version 4) — Permanent Traveler Database & Marketing `[COMPLETED ✅]` `[NEXT]`
 **Goal:** Turn every past traveler and website visitor into a reusable, segmented marketing audience for new trip launches.
 
 ### Deliverables
@@ -75,7 +75,7 @@ This roadmap tracks completed work and lays out the exact step-wise plan for the
 
 ---
 
-## Phase 5 (Version 5) — Per-Trip Finance, P&L & Company Settings
+## Phase 5 (Version 5) — Per-Trip Finance, P&L & Company Settings `[NEXT]`
 **Goal:** Migrate the remaining localStorage admin modules to SQLite so financial accounting and company settings are persisted server-side.
 
 ### Deliverables

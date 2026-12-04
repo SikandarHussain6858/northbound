@@ -178,6 +178,41 @@ export function createPublicBookingsRouter(db: DatabaseSync): Router {
           `Public website booking created for ${numberOfParticipants} seat(s)`
         );
 
+        // Auto-upsert permanent customer record
+        const normalizedEmail = email.trim().toLowerCase();
+        const existingCustomer = db
+          .prepare('SELECT id FROM customers WHERE email = ?')
+          .get(normalizedEmail) as { id: string } | undefined;
+
+        if (existingCustomer) {
+          db.prepare(
+            `
+            UPDATE customers
+            SET full_name = ?, phone_number = ?, trips_count = trips_count + 1,
+                last_trip_id = ?, last_trip_title = ?, updated_at = ?
+            WHERE id = ?
+          `
+          ).run(customerName, phoneNumber, trip.id, trip.title, now, existingCustomer.id);
+        } else {
+          db.prepare(
+            `
+            INSERT INTO customers (
+              id, full_name, email, phone_number, source, marketing_opt_in,
+              trips_count, last_trip_id, last_trip_title, tags_json, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, 'booking', 1, 1, ?, ?, '[]', ?, ?)
+          `
+          ).run(
+            `cust_${crypto.randomUUID().slice(0, 12)}`,
+            customerName,
+            normalizedEmail,
+            phoneNumber,
+            trip.id,
+            trip.title,
+            now,
+            now
+          );
+        }
+
         db.exec('COMMIT');
 
         const createdRow = db

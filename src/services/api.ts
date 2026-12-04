@@ -281,6 +281,80 @@ export const api = {
       {},
       true
     );
+  },
+
+  async subscribeNewsletter(email: string, fullName?: string): Promise<{ deduplicated: boolean }> {
+    return request<{ deduplicated: boolean }>(
+      '/subscribers',
+      {
+        method: 'POST',
+        body: JSON.stringify({ email, fullName })
+      },
+      false
+    );
+  },
+
+  async getAdminCustomers(filters?: {
+    segment?: string;
+    destination?: string;
+    search?: string;
+  }): Promise<{
+    customers: Array<{
+      id: string;
+      fullName: string;
+      email: string;
+      phoneNumber?: string;
+      source: string;
+      marketingOptIn: boolean;
+      tripsCount: number;
+      lastTripId?: string;
+      lastTripTitle?: string;
+      createdAt: string;
+    }>;
+    total: number;
+  }> {
+    const params = new URLSearchParams();
+    if (filters?.segment) params.set('segment', filters.segment);
+    if (filters?.destination) params.set('destination', filters.destination);
+    if (filters?.search) params.set('search', filters.search);
+    const qs = params.toString();
+    return request(`/admin/customers${qs ? `?${qs}` : ''}`, {}, true);
+  },
+
+  async downloadBroadcastCsv(filters?: { segment?: string; destination?: string; search?: string }): Promise<void> {
+    const params = new URLSearchParams();
+    if (filters?.segment) params.set('segment', filters.segment);
+    if (filters?.destination) params.set('destination', filters.destination);
+    if (filters?.search) params.set('search', filters.search);
+    const qs = params.toString();
+    const token = getStoredToken();
+    const response = await fetch(`/api/admin/customers/broadcast.csv${qs ? `?${qs}` : ''}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {}
+    });
+    if (!response.ok) throw new ApiError(response.status, 'Failed to export WhatsApp broadcast list.');
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'whatsapp-broadcast-list.csv';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  },
+
+  async sendTripLaunchCampaign(
+    tripId: string,
+    message?: string
+  ): Promise<{ ok: boolean; recipientsCount: number; sentCount: number }> {
+    return request(
+      '/admin/campaigns/trip-launch',
+      {
+        method: 'POST',
+        body: JSON.stringify({ tripId, message })
+      },
+      true
+    );
   }
 };
 
