@@ -47,7 +47,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ activeRoute, children 
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-800 font-poppins flex flex-col selection:bg-slate-900 selection:text-white">
+    <div className="min-h-screen bg-[#F8FAFC] text-slate-800 font-poppins flex flex-col selection:bg-slate-900 selection:text-white">
       {/* Persistent Desktop Sidebar & Mobile Drawer */}
       <AdminSidebar
         activeRoute={activeRoute}
@@ -63,7 +63,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ activeRoute, children 
           onMenuToggle={() => setMobileSidebarOpen(!mobileSidebarOpen)}
         />
 
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto animate-fadeIn">
+        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
           {children}
         </main>
       </div>

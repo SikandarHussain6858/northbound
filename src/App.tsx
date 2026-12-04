@@ -52,16 +52,6 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('hashchange', handleHashChange);
   }, []);
 
-  const handleOpenLogin = () => {
-    setAuthMode('login');
-    setAuthModalOpen(true);
-  };
-
-  const handleOpenSignUp = () => {
-    setAuthMode('signup');
-    setAuthModalOpen(true);
-  };
-
   const handleFindOutMore = () => {
     document.getElementById('upcoming-trips')?.scrollIntoView({ behavior: 'smooth' });
   };
@@ -127,7 +117,7 @@ export const App: React.FC = () => {
   return (
     <div className="min-h-screen bg-white text-[#475569] font-poppins selection:bg-[#0F162A]/10 selection:text-[#0F162A] relative overflow-x-hidden">
       {/* 1. Navbar with Northbound by HBR Logo */}
-      <Navbar onLoginClick={handleOpenLogin} onSignUpClick={handleOpenSignUp} />
+      <Navbar />
 
       <ScrollProgressBar />
 

@@ -241,7 +241,14 @@ export const AdminTripsView: React.FC = () => {
                   const pl = tripProfitLossList.find((p) => p.tripId === trip.id);
 
                   return (
-                    <tr key={trip.id} className="hover:bg-slate-50/80 transition-colors">
+                    <tr
+                      key={trip.id}
+                      onClick={() => {
+                        window.location.hash = `#/admin/bookings?tripId=${encodeURIComponent(trip.id)}`;
+                      }}
+                      title="Click to view bookings for this trip"
+                      className="hover:bg-slate-50/80 transition-colors cursor-pointer"
+                    >
                       {/* Trip Identity & Image */}
                       <td className="px-5 py-4">
                         <div className="flex items-center space-x-3.5">
@@ -378,7 +385,7 @@ export const AdminTripsView: React.FC = () => {
                       </td>
 
                       {/* Actions */}
-                      <td className="px-5 py-4 text-right">
+                      <td className="px-5 py-4 text-right" onClick={(e) => e.stopPropagation()}>
                         <div className="flex items-center justify-end space-x-1.5">
                           <button
                             onClick={() => handleCopyBookingLink(trip)}

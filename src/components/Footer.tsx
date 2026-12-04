@@ -17,41 +17,46 @@ export const Footer: React.FC = () => {
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-12 gap-10 lg:gap-8 pb-16">
         {/* Col 1: Brand & Bio */}
-        <div className="lg:col-span-3">
+        <div className="lg:col-span-4">
           <a href="#" className="inline-block mb-4">
             <BrandLogo variant="dark" imgClassName="h-[38px] sm:h-[42px]" />
           </a>
-          <p className="text-[#475569] font-poppins font-medium text-[13px] leading-[1.6] max-w-[240px]">
+          <p className="text-[#475569] font-poppins font-medium text-[13px] leading-[1.6] max-w-[260px]">
             {settings.introduction}
           </p>
         </div>
 
-        {/* Col 2: Company */}
-        <div className="lg:col-span-2">
+        {/* Col 2: Explore */}
+        <div className="lg:col-span-3">
           <h4 className="font-poppins font-bold text-[#0F162A] text-[21px] mb-6">
-            Company
+            Explore
           </h4>
-          <ul className="space-y-3 font-poppins font-medium text-[18px] text-[#475569]">
+          <ul className="space-y-3 font-poppins font-medium text-[16px] text-[#475569]">
             <li>
-              <a href="#about" className="hover:text-[#0F162A] transition-colors">
-                About
+              <a href="#destinations" className="hover:text-[#0F162A] transition-colors">
+                Destinations
               </a>
             </li>
             <li>
-              <a href="#careers" className="hover:text-[#0F162A] transition-colors">
-                Careers
+              <a href="#upcoming-trips" className="hover:text-[#0F162A] transition-colors">
+                Upcoming Trips
               </a>
             </li>
             <li>
-              <a href="#mobile" className="hover:text-[#0F162A] transition-colors">
-                Mobile
+              <a href="#past-trips" className="hover:text-[#0F162A] transition-colors">
+                Past Expeditions
+              </a>
+            </li>
+            <li>
+              <a href="#booking-steps" className="hover:text-[#0F162A] transition-colors">
+                How It Works
               </a>
             </li>
           </ul>
         </div>
 
         {/* Col 3: Contact */}
-        <div className="lg:col-span-2">
+        <div className="lg:col-span-3">
           <h4 className="font-poppins font-bold text-[#0F162A] text-[21px] mb-6">
             Contact
           </h4>
@@ -79,34 +84,13 @@ export const Footer: React.FC = () => {
           </ul>
         </div>
 
-        {/* Col 4: More */}
+        {/* Col 4: Social */}
         <div className="lg:col-span-2">
           <h4 className="font-poppins font-bold text-[#0F162A] text-[21px] mb-6">
-            More
+            Follow Us
           </h4>
-          <ul className="space-y-3 font-poppins font-medium text-[18px] text-[#475569]">
-            <li>
-              <a href="#airlinefees" className="hover:text-[#0F162A] transition-colors">
-                Airline fees
-              </a>
-            </li>
-            <li>
-              <a href="#airline" className="hover:text-[#0F162A] transition-colors">
-                Airlines
-              </a>
-            </li>
-            <li>
-              <a href="#tips" className="hover:text-[#0F162A] transition-colors">
-                Low fare tips
-              </a>
-            </li>
-          </ul>
-        </div>
-
-        {/* Col 5: Social & App Store */}
-        <div className="lg:col-span-3">
           {/* Social Icons */}
-          <div className="flex items-center space-x-4 mb-6">
+          <div className="flex items-center space-x-4">
             {/* Facebook */}
             <a
               href={settings.socialLinks.facebook || 'https://facebook.com'}
@@ -147,42 +131,6 @@ export const Footer: React.FC = () => {
               aria-label="Twitter"
             >
               <img src="/assets/e238a.svg" alt="Twitter" className="w-full h-full object-contain" />
-            </a>
-          </div>
-
-          <p className="font-poppins font-medium text-[20px] text-[#0F162A] tracking-[0.1px] mb-4">
-            Discover our app
-          </p>
-
-          {/* App download badges */}
-          <div className="flex items-center space-x-3">
-            {/* Google Play */}
-            <a
-              href="#google-play"
-              className="h-[35px] w-[107px] inline-block transition-transform hover:scale-105"
-            >
-              <img
-                src="/assets/f1bcb.svg"
-                alt="Google Play"
-                className="w-full h-full object-contain"
-              />
-            </a>
-
-            {/* Apple App Store */}
-            <a
-              href="#app-store"
-              className="bg-[#0F162A] hover:bg-[#1E293B] h-[35px] w-[100px] rounded-[17.5px] px-3 flex items-center justify-center space-x-1.5 transition-transform hover:scale-105 shadow-sm"
-            >
-              <img
-                src="/assets/70ad2.svg"
-                alt="Apple"
-                className="h-4 w-auto object-contain"
-              />
-              <img
-                src="/assets/ef643.svg"
-                alt="App Store"
-                className="h-3 w-auto object-contain"
-              />
             </a>
           </div>
         </div>

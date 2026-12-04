@@ -58,14 +58,22 @@ export const AdminBookingsView: React.FC = () => {
       setBookings(res.bookings);
       setCounts(res.counts);
 
-      // Handle deep-linking `#/admin/bookings?id=...`
+      // Handle deep-linking `#/admin/bookings?id=...` or `#/admin/bookings?tripId=...`
       const hash = window.location.hash;
-      if (hash.includes('?id=')) {
-        const targetId = hash.split('?id=')[1];
-        const found = res.bookings.find((b) => b.id === targetId);
-        if (found) {
-          setSelectedBooking(found);
-          setIsDetailOpen(true);
+      const queryIndex = hash.indexOf('?');
+      if (queryIndex !== -1) {
+        const params = new URLSearchParams(hash.slice(queryIndex + 1));
+        const targetId = params.get('id');
+        if (targetId) {
+          const found = res.bookings.find((b) => b.id === targetId);
+          if (found) {
+            setSelectedBooking(found);
+            setIsDetailOpen(true);
+          }
+        }
+        const targetTripId = params.get('tripId');
+        if (targetTripId) {
+          setTripFilter(targetTripId);
         }
       }
     } catch (err) {

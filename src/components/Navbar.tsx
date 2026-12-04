@@ -1,15 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { BrandLogo } from './BrandLogo';
 
-interface NavbarProps {
-  onLoginClick?: () => void;
-  onSignUpClick?: () => void;
-}
-
-export const Navbar: React.FC<NavbarProps> = ({ onLoginClick, onSignUpClick }) => {
+export const Navbar: React.FC = () => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [selectedLang, setSelectedLang] = useState('EN');
-  const [langDropdownOpen, setLangDropdownOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
 
   useEffect(() => {
@@ -57,57 +50,6 @@ export const Navbar: React.FC<NavbarProps> = ({ onLoginClick, onSignUpClick }) =
                 <span className="absolute -bottom-1 left-0 h-[2px] w-full origin-left scale-x-0 bg-current transition-transform duration-300 group-hover:scale-x-100" />
               </a>
             ))}
-
-            <button onClick={onLoginClick} className={`font-medium text-[15px] xl:text-[16px] transition-colors ${ink}`}>
-              Login
-            </button>
-
-            <button
-              onClick={onSignUpClick}
-              className={`font-medium text-[15px] xl:text-[16px] px-5 py-2 rounded-full border transition-all ${
-                solid
-                  ? 'border-[#0F162A] text-[#0F162A] hover:bg-[#0F162A] hover:text-white'
-                  : 'border-white/70 text-white hover:bg-white hover:text-[#0F162A]'
-              }`}
-            >
-              Sign up
-            </button>
-
-            {/* Language Selector */}
-            <div className="relative">
-              <button
-                onClick={() => setLangDropdownOpen(!langDropdownOpen)}
-                className={`flex items-center space-x-1 font-medium text-[15px] xl:text-[16px] transition-colors ${ink}`}
-              >
-                <span>{selectedLang}</span>
-                <img
-                  src="/assets/58fc9.svg"
-                  alt=""
-                  className={`w-[9px] h-[5px] transition-transform ${langDropdownOpen ? 'rotate-180' : ''} ${
-                    solid ? '' : 'invert'
-                  }`}
-                />
-              </button>
-
-              {langDropdownOpen && (
-                <div className="absolute right-0 mt-2 w-24 bg-white rounded-lg shadow-lg border border-slate-100 py-1 text-sm z-50 animate-fadeIn">
-                  {['EN', 'ES', 'FR', 'DE'].map((lang) => (
-                    <button
-                      key={lang}
-                      onClick={() => {
-                        setSelectedLang(lang);
-                        setLangDropdownOpen(false);
-                      }}
-                      className={`w-full text-left px-4 py-2 hover:bg-slate-50 font-medium ${
-                        selectedLang === lang ? 'text-[#0F162A] font-bold' : 'text-[#475569]'
-                      }`}
-                    >
-                      {lang}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
           </nav>
 
           {/* Mobile Hamburger Button */}
@@ -142,26 +84,6 @@ export const Navbar: React.FC<NavbarProps> = ({ onLoginClick, onSignUpClick }) =
                 {link.name}
               </a>
             ))}
-            <div className="pt-2 border-t border-slate-100 flex flex-col space-y-3">
-              <button
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  onLoginClick?.();
-                }}
-                className="text-left text-[#0F162A] font-medium text-[16px] hover:text-[#475569] transition-colors py-1"
-              >
-                Login
-              </button>
-              <button
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  onSignUpClick?.();
-                }}
-                className="border border-[#0F162A] text-[#0F162A] hover:bg-[#0F162A] hover:text-white font-medium text-[16px] px-5 py-2.5 rounded-full text-center transition-all"
-              >
-                Sign up
-              </button>
-            </div>
           </div>
         )}
       </div>
