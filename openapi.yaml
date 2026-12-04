@@ -1,0 +1,189 @@
+openapi: 3.1.0
+info:
+  title: Northbound by HBR API
+  version: 1.0.0
+  description: Version 1 REST API for expedition listings, public seat reservations, and Admin Step 1 Bookings Inbox.
+servers:
+  - url: /api
+paths:
+  /health:
+    get:
+      summary: Health check
+      responses:
+        '200':
+          description: Server and SQLite status
+  /trips:
+    get:
+      summary: List published expeditions with real-time seat availability
+      responses:
+        '200':
+          description: Array of published trips
+  /trips/{id}:
+    get:
+      summary: Get single published expedition details
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Trip details
+        '404':
+          description: Trip not found
+  /bookings:
+    post:
+      summary: Submit a public seat reservation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tripId, customerName, phoneNumber, email, numberOfParticipants]
+              properties:
+                tripId:
+                  type: string
+                customerName:
+                  type: string
+                phoneNumber:
+                  type: string
+                email:
+                  type: string
+                  format: email
+                numberOfParticipants:
+                  type: integer
+                  minimum: 1
+                  maximum: 12
+                specialRequests:
+                  type: string
+                customAnswers:
+                  type: array
+                  items:
+                    type: object
+      responses:
+        '201':
+          description: Reservation created
+        '400':
+          description: Validation error
+        '404':
+          description: Trip not found
+        '409':
+          description: Insufficient seats remaining
+  /admin/login:
+    post:
+      summary: Authenticate administrator
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                password:
+                  type: string
+      responses:
+        '200':
+          description: Session token and admin user
+        '401':
+          description: Invalid credentials
+  /admin/me:
+    get:
+      summary: Validate active admin session
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Authenticated admin user
+        '401':
+          description: Missing or expired token
+  /admin/logout:
+    post:
+      summary: Invalidate active admin session
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Logged out
+  /admin/bookings:
+    get:
+      summary: List all bookings with filters and status counts
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [Pending, Confirmed, Cancelled]
+        - name: tripId
+          in: query
+          schema:
+            type: string
+        - name: search
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Bookings list and counts
+        '401':
+          description: Unauthorized
+  /admin/bookings/{id}:
+    get:
+      summary: Get single booking with audit trail
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Booking details
+        '404':
+          description: Booking not found
+  /admin/bookings/{id}/status:
+    patch:
+      summary: Update booking status (Pending, Confirmed, Cancelled)
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status:
+                  type: string
+                  enum: [Pending, Confirmed, Cancelled]
+                note:
+                  type: string
+      responses:
+        '200':
+          description: Updated booking
+        '400':
+          description: Invalid status
+        '404':
+          description: Booking not found
+        '409':
+          description: Insufficient seats to re-open cancelled booking
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer

@@ -4,3 +4,7 @@ dist-ssr
 *.local
 .vscode
 .DS_Store
+.env
+server/data/*.sqlite
+server/data/*.sqlite-wal
+server/data/*.sqlite-shm

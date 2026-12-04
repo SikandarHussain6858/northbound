@@ -1,181 +1,204 @@
 import React from 'react';
-import { Home, Mail, Phone, MapPin, Twitter, Instagram, Linkedin, ShieldCheck } from 'lucide-react';
+import { BrandLogo } from './BrandLogo';
+import { useSettings } from '../data/store';
 
-interface FooterProps {
-  onCitySelect?: (cityName: string) => void;
-}
-
-export const Footer: React.FC<FooterProps> = ({ onCitySelect }) => {
-  const cities = [
-    'Delhi (North & South Campus)',
-    'Bengaluru (Koramangala & HSR)',
-    'Pune (FC Road & Viman Nagar)',
-    'Kota (Landmark City & Kunhari)',
-    'Mumbai (Powai IIT & Andheri)',
-    'Dehradun (Rajpur Road)',
-    'Hyderabad (Gachibowli & Madhapur)',
-  ];
-
-  const quickLinks = [
-    'Find Student Hostels',
-    'Backpacker Stays',
-    'Female-Only Residencies',
-    'Private Rooms & Studio PGs',
-    'Hostel Roommate Matcher',
-    'Student Scholarship Discounts',
-  ];
-
-  const companyLinks = [
-    'About Hostel Walah',
-    'Hostel Owner Partner Program',
-    'Campus Ambassador Network',
-    'Safety & Biometric Standards',
-    'Careers (We are hiring!)',
-    'Press & Media Kit',
-  ];
-
-  const legalLinks = [
-    'Terms of Service',
-    'Privacy Policy',
-    'Student Cancellation Policy',
-    'Refund & Security Deposit Policy',
-    'Dispute Resolution',
-  ];
-
+export const Footer: React.FC = () => {
+  const settings = useSettings();
   return (
-    <footer id="top-cities" className="bg-slate-900 text-slate-300 pt-12 sm:pt-16 pb-12 border-t border-slate-800">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        {/* Main Columns Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-8 pb-12 border-b border-slate-800">
-          {/* Column 1: Brand & Contact Info */}
-          <div className="lg:col-span-2 space-y-4">
-            <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-slate-800 flex items-center justify-center text-white border border-slate-700">
-                <Home className="w-5 h-5 stroke-[2]" />
-              </div>
-              <span className="text-xl font-semibold tracking-tight text-white flex items-center">
-                Hostel Walah<span className="text-accent-coral font-bold ml-0.5">.</span>
-              </span>
-            </div>
-            <p className="text-sm font-normal text-slate-400 leading-relaxed max-w-sm">
-              India's student & backpacker hostel network. Transparent rents, verified room photos, published curfews, and zero broker commission.
-            </p>
+    <footer className="relative w-full max-w-[1240px] mx-auto pt-16 pb-12 px-6 sm:px-8 overflow-hidden">
+      {/* Decorative Bottom-Right Swirl Blur */}
+      <div className="absolute -bottom-16 -right-16 pointer-events-none select-none -z-10 opacity-40 filter grayscale">
+        <img
+          src="/assets/6635d.svg"
+          alt=""
+          className="w-[380px] h-auto object-contain transform rotate-180 -scale-y-100"
+        />
+      </div>
 
-            <div className="space-y-2 text-sm font-normal text-slate-400 pt-1">
-              <div className="flex items-center gap-2">
-                <MapPin className="w-4 h-4 text-slate-500 shrink-0" />
-                <span>Koramangala 4th Block, Bengaluru, KA 560034</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <Phone className="w-4 h-4 text-slate-500 shrink-0" />
-                <span>Student Support: +91 (011) 4590-HOSTEL</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <Mail className="w-4 h-4 text-slate-500 shrink-0" />
-                <span>care@hostelwalah.com</span>
-              </div>
-            </div>
-
-            {/* Social Icons (Neutral hover, no coral) */}
-            <div className="flex items-center gap-3 pt-2">
-              <a
-                href="https://twitter.com"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 hover:text-white flex items-center justify-center text-slate-400 transition-colors"
-                aria-label="Twitter"
-              >
-                <Twitter className="w-4 h-4" />
-              </a>
-              <a
-                href="https://instagram.com"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 hover:text-white flex items-center justify-center text-slate-400 transition-colors"
-                aria-label="Instagram"
-              >
-                <Instagram className="w-4 h-4" />
-              </a>
-              <a
-                href="https://linkedin.com"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 hover:text-white flex items-center justify-center text-slate-400 transition-colors"
-                aria-label="LinkedIn"
-              >
-                <Linkedin className="w-4 h-4" />
-              </a>
-            </div>
-          </div>
-
-          {/* Column 2: Popular Student Cities */}
-          <div>
-            <h3 className="text-sm font-semibold uppercase tracking-wider text-white mb-4">
-              Explore by City
-            </h3>
-            <ul className="space-y-2.5 text-sm font-normal">
-              {cities.map((city) => (
-                <li key={city}>
-                  <button
-                    type="button"
-                    onClick={() => onCitySelect?.(city)}
-                    className="text-left text-slate-400 hover:text-white transition-colors"
-                  >
-                    {city}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </div>
-
-          {/* Column 3: Accommodation Types */}
-          <div>
-            <h3 className="text-sm font-semibold uppercase tracking-wider text-white mb-4">
-              Student Stays
-            </h3>
-            <ul className="space-y-2.5 text-sm font-normal">
-              {quickLinks.map((link) => (
-                <li key={link}>
-                  <a href="#featured-hostels" className="text-slate-400 hover:text-white transition-colors">
-                    {link}
-                  </a>
-                </li>
-              ))}
-            </ul>
-          </div>
-
-          {/* Column 4: Platform & Trust */}
-          <div>
-            <h3 className="text-sm font-semibold uppercase tracking-wider text-white mb-4">
-              Hostel Walah
-            </h3>
-            <ul className="space-y-2.5 text-sm font-normal">
-              {companyLinks.map((link) => (
-                <li key={link}>
-                  <a href="#why-us" className="text-slate-400 hover:text-white transition-colors">
-                    {link}
-                  </a>
-                </li>
-              ))}
-            </ul>
-          </div>
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-12 gap-10 lg:gap-8 pb-16">
+        {/* Col 1: Brand & Bio */}
+        <div className="lg:col-span-3">
+          <a href="#" className="inline-block mb-4">
+            <BrandLogo variant="dark" imgClassName="h-[38px] sm:h-[42px]" />
+          </a>
+          <p className="text-[#475569] font-poppins font-medium text-[13px] leading-[1.6] max-w-[240px]">
+            {settings.introduction}
+          </p>
         </div>
 
-        {/* Bottom Bar: Copyright & Legal */}
-        <div className="pt-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs font-normal text-slate-500">
-          <div className="flex items-center gap-2">
-            <ShieldCheck className="w-4 h-4 text-emerald-500" />
-            <span>© {new Date().getFullYear()} Hostel Walah Marketplace Pvt. Ltd. All rights reserved.</span>
+        {/* Col 2: Company */}
+        <div className="lg:col-span-2">
+          <h4 className="font-poppins font-bold text-[#0F162A] text-[21px] mb-6">
+            Company
+          </h4>
+          <ul className="space-y-3 font-poppins font-medium text-[18px] text-[#475569]">
+            <li>
+              <a href="#about" className="hover:text-[#0F162A] transition-colors">
+                About
+              </a>
+            </li>
+            <li>
+              <a href="#careers" className="hover:text-[#0F162A] transition-colors">
+                Careers
+              </a>
+            </li>
+            <li>
+              <a href="#mobile" className="hover:text-[#0F162A] transition-colors">
+                Mobile
+              </a>
+            </li>
+          </ul>
+        </div>
+
+        {/* Col 3: Contact */}
+        <div className="lg:col-span-2">
+          <h4 className="font-poppins font-bold text-[#0F162A] text-[21px] mb-6">
+            Contact
+          </h4>
+          <ul className="space-y-3 font-poppins font-medium text-[15px] text-[#475569]">
+            <li>
+              <a href={`mailto:${settings.contactEmail}`} className="hover:text-[#0F162A] transition-colors break-all">
+                {settings.contactEmail}
+              </a>
+            </li>
+            <li>
+              <a href={`tel:${settings.supportPhone}`} className="hover:text-[#0F162A] transition-colors">
+                {settings.supportPhone}
+              </a>
+            </li>
+            <li>
+              <a
+                href={`https://wa.me/${settings.whatsappNumber.replace(/[^0-9]/g, '')}`}
+                target="_blank"
+                rel="noreferrer"
+                className="hover:text-emerald-600 transition-colors"
+              >
+                WhatsApp: {settings.whatsappNumber}
+              </a>
+            </li>
+          </ul>
+        </div>
+
+        {/* Col 4: More */}
+        <div className="lg:col-span-2">
+          <h4 className="font-poppins font-bold text-[#0F162A] text-[21px] mb-6">
+            More
+          </h4>
+          <ul className="space-y-3 font-poppins font-medium text-[18px] text-[#475569]">
+            <li>
+              <a href="#airlinefees" className="hover:text-[#0F162A] transition-colors">
+                Airline fees
+              </a>
+            </li>
+            <li>
+              <a href="#airline" className="hover:text-[#0F162A] transition-colors">
+                Airlines
+              </a>
+            </li>
+            <li>
+              <a href="#tips" className="hover:text-[#0F162A] transition-colors">
+                Low fare tips
+              </a>
+            </li>
+          </ul>
+        </div>
+
+        {/* Col 5: Social & App Store */}
+        <div className="lg:col-span-3">
+          {/* Social Icons */}
+          <div className="flex items-center space-x-4 mb-6">
+            {/* Facebook */}
+            <a
+              href={settings.socialLinks.facebook || 'https://facebook.com'}
+              target="_blank"
+              rel="noreferrer"
+              className="w-[41px] h-[41px] flex items-center justify-center transition-transform hover:scale-110"
+              aria-label="Facebook"
+            >
+              <img src="/assets/16dcd.svg" alt="Facebook" className="w-full h-full object-contain" />
+            </a>
+
+            {/* Instagram with Gradient Background */}
+            <a
+              href={settings.socialLinks.instagram || 'https://instagram.com'}
+              target="_blank"
+              rel="noreferrer"
+              className="relative w-[45px] h-[45px] flex items-center justify-center transition-transform hover:scale-110"
+              aria-label="Instagram"
+            >
+              <img
+                src="/assets/9249f.png"
+                alt=""
+                className="absolute inset-0 w-full h-full object-contain"
+              />
+              <img
+                src="/assets/6805f.svg"
+                alt="Instagram"
+                className="relative z-10 w-4 h-4 object-contain"
+              />
+            </a>
+
+            {/* Twitter */}
+            <a
+              href={settings.socialLinks.twitter || 'https://twitter.com'}
+              target="_blank"
+              rel="noreferrer"
+              className="w-[41px] h-[41px] flex items-center justify-center transition-transform hover:scale-110"
+              aria-label="Twitter"
+            >
+              <img src="/assets/e238a.svg" alt="Twitter" className="w-full h-full object-contain" />
+            </a>
           </div>
 
-          <div className="flex flex-wrap items-center gap-4">
-            {legalLinks.map((legal) => (
-              <a key={legal} href="#" className="hover:text-slate-300 transition-colors">
-                {legal}
-              </a>
-            ))}
+          <p className="font-poppins font-medium text-[20px] text-[#0F162A] tracking-[0.1px] mb-4">
+            Discover our app
+          </p>
+
+          {/* App download badges */}
+          <div className="flex items-center space-x-3">
+            {/* Google Play */}
+            <a
+              href="#google-play"
+              className="h-[35px] w-[107px] inline-block transition-transform hover:scale-105"
+            >
+              <img
+                src="/assets/f1bcb.svg"
+                alt="Google Play"
+                className="w-full h-full object-contain"
+              />
+            </a>
+
+            {/* Apple App Store */}
+            <a
+              href="#app-store"
+              className="bg-[#0F162A] hover:bg-[#1E293B] h-[35px] w-[100px] rounded-[17.5px] px-3 flex items-center justify-center space-x-1.5 transition-transform hover:scale-105 shadow-sm"
+            >
+              <img
+                src="/assets/70ad2.svg"
+                alt="Apple"
+                className="h-4 w-auto object-contain"
+              />
+              <img
+                src="/assets/ef643.svg"
+                alt="App Store"
+                className="h-3 w-auto object-contain"
+              />
+            </a>
           </div>
         </div>
+      </div>
+
+      {/* Copyright & Admin Portal Link */}
+      <div className="pt-8 border-t border-slate-100 flex flex-col sm:flex-row items-center justify-between text-xs text-[#475569] gap-3">
+        <p className="font-poppins font-medium">
+          All rights reserved © {settings.companyName}
+        </p>
+        <a
+          href="#/admin/login"
+          className="text-slate-400 hover:text-[#0F162A] font-medium transition-colors flex items-center space-x-1"
+        >
+          <span>Admin Portal</span>
+        </a>
       </div>
     </footer>
   );

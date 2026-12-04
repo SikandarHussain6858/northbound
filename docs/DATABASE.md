@@ -1,0 +1,123 @@
+# Database
+
+## 1. Database Engine
+- **Database:** SQLite via Node.js 24 built-in `node:sqlite` (`DatabaseSync`)
+- **File Location:** `server/data/northbound.sqlite` (configurable via `DB_PATH`; `:memory:` in automated tests)
+- **Pragmas:** `PRAGMA journal_mode = WAL;`, `PRAGMA foreign_keys = ON;`
+- **Portability:** Standard relational SQL types (`TEXT`, `INTEGER`) designed for clean future migration to PostgreSQL.
+
+---
+
+## 2. Naming Conventions
+- **Tables:** `snake_case`, plural (`trips`, `bookings`, `booking_audit_logs`, `admin_users`, `admin_sessions`, `customers`)
+- **Columns:** `snake_case` (`price_per_person`, `booking_status`, `created_at`)
+- **JSON Columns:** Suffixed with `_json` (`custom_fields_json`, `participants_json`, `custom_answers_json`)
+- **Primary Keys:** `id TEXT PRIMARY KEY` (prefixed strings like `bkg-...`, `adm-01`, or slug IDs for trips), or `INTEGER PRIMARY KEY AUTOINCREMENT` for append-only logs
+- **Foreign Keys:** `<singular_table>_id` (`trip_id`, `booking_id`, `user_id`)
+- **Timestamps:** ISO-8601 UTC strings (`created_at`, `updated_at`, `booking_date`, `timestamp`) or Unix ms integers (`expires_at`)
+
+---
+
+## 3. Tables
+
+### Live Tables (V1)
+
+#### `trips`
+- **Purpose:** Stores curated Northern Pakistan expeditions, pricing, capacity, itinerary, and per-trip registration form schema (`custom_fields_json`).
+- **Columns:** `id`, `title`, `destination`, `location`, `season`, `dates`, `departure_date`, `return_date`, `duration`, `price_per_person`, `formatted_price`, `group_size`, `total_seats`, `badge`, `badge_color`, `image`, `fallback_image`, `additional_images_json`, `description`, `highlights_json`, `itinerary_json`, `included_json`, `excluded_json`, `instructions_json`, `custom_fields_json`, `status` (`Draft` | `Published` | `Completed`), `created_at`, `updated_at`.
+- **Planned Column Additions:**
+  - *(V2)* `google_sheet_id TEXT` (optional per-trip or global sheet sync)
+  - *(V3)* `whatsapp_group_link TEXT` (`https://chat.whatsapp.com/...`)
+
+#### `bookings`
+- **Purpose:** Stores every customer reservation submitted via the website or admin panel.
+- **Columns:** `id`, `booking_reference` (UNIQUE, `NB-YYYY-XXXX`), `trip_id` (FK → `trips.id`), `trip_title`, `customer_name`, `phone_number`, `email`, `number_of_participants`, `participants_json`, `total_booking_amount`, `formatted_amount`, `booking_date`, `booking_status` (`Pending` | `Confirmed` | `Cancelled`), `payment_json`, `special_requests`, `custom_answers_json`, `created_at`, `updated_at`.
+- **Planned Column Additions:**
+  - *(V3)* `payment_receipt_url TEXT`, `payment_reference TEXT`, `payment_verified_at TEXT`, `payment_verified_by TEXT`
+  - *(V4)* `customer_id TEXT REFERENCES customers(id)`
+
+#### `booking_audit_logs`
+- **Purpose:** Immutable chronological history of every booking creation, status change, and payment verification.
+- **Columns:** `id` (AUTOINCREMENT), `booking_id` (FK → `bookings.id` ON DELETE CASCADE), `timestamp`, `action`, `actor`, `note`.
+
+#### `admin_users`
+- **Purpose:** Administrator accounts with `scrypt` salted password hashes.
+- **Columns:** `id`, `email` (UNIQUE), `password_hash`, `name`, `role` (`admin`).
+
+#### `admin_sessions`
+- **Purpose:** Active 24-hour Bearer sessions for authenticated admins.
+- **Columns:** `token` (PK), `user_id` (FK → `admin_users.id` ON DELETE CASCADE), `expires_at`, `created_at`.
+
+---
+
+### Planned Tables (V3–V5)
+
+#### `email_logs` *(Planned — V3)*
+- **Purpose:** Track automated Pending & Confirmed emails (and New Trip Launch emails) for reliability and retry.
+- **Columns:** `id`, `booking_id` (nullable FK), `recipient_email`, `template` (`booking_pending` | `booking_confirmed` | `trip_launch`), `status` (`sent` | `failed`), `provider_message_id`, `error_message`, `created_at`.
+
+#### `customers` *(Planned — V4)*
+- **Purpose:** Permanent traveler & marketing audience database auto-populated from bookings and footer newsletter subscriptions.
+- **Columns:** `id`, `full_name`, `email` (UNIQUE, case-insensitive), `phone_number`, `source` (`booking` | `newsletter`), `marketing_opt_in` (INTEGER 0/1), `trips_count` (INTEGER), `last_trip_id`, `last_trip_title`, `tags_json`, `created_at`, `updated_at`.
+
+#### `expenses`, `refunds`, `payment_transactions`, `company_settings` *(Planned — V5)*
+- **Purpose:** Back per-trip finance management (P&L, vendor bills, refunds) and editable company bank/contact details.
+
+---
+
+## 4. Relationships
+- `trips (1) → bookings (N)`: Each trip has many bookings; `bookedSeats` is dynamically aggregated from `bookings WHERE booking_status != 'Cancelled'`.
+- `bookings (1) → booking_audit_logs (N)`: Each booking has an ordered audit trail (cascades on delete).
+- `admin_users (1) → admin_sessions (N)`: Each admin can have active sessions (cascades on delete).
+- *(V4)* `customers (1) → bookings (N)`: Returning travelers link to one canonical customer profile.
+
+---
+
+## 5. Constraints
+- **Required:** All core booking contact fields (`customer_name`, `phone_number`, `email`, `number_of_participants`), `trip_id`, `booking_status`.
+- **Unique:** `bookings.booking_reference`, `admin_users.email`, *(V4)* `customers.email`.
+- **Foreign Keys:** Enforced via `PRAGMA foreign_keys = ON`.
+
+---
+
+## 6. Indexes
+- `idx_bookings_trip_id` on `bookings(trip_id)` — fast live seat calculation and per-trip filtering.
+- `idx_bookings_status` on `bookings(booking_status)` — fast status counts and inbox filtering.
+- `idx_audit_booking_id` on `booking_audit_logs(booking_id)` — fast audit trail retrieval.
+- *(V4 Planned)* `idx_customers_email` and `idx_customers_phone` — fast upsert & audience filtering.
+
+---
+
+## 7. Data Validation
+- Enforced server-side before every write: valid email format, phone >= 7 chars, `number_of_participants` integer `1..12`, required `customFields` present, and atomic `spotsLeft >= numberOfParticipants` check.
+
+---
+
+## 8. Soft Delete
+- **Bookings:** Never hard-deleted in normal operations; transitioned to `booking_status = 'Cancelled'` to preserve audit history.
+- **Trips (V2):** Prefer `status = 'Draft'` or `'Completed'` over deletion; block hard-delete if non-cancelled bookings exist.
+
+---
+
+## 9. Auditing
+- Every booking creation and status mutation appends a row to `booking_audit_logs` recording `timestamp`, `action`, `actor` (`Customer` or authenticated `adminUser.name`), and optional `note`.
+
+---
+
+## 10. Sensitive Data
+- **Sensitive fields:** `admin_users.password_hash`, `admin_sessions.token`, customer CNIC/passport numbers inside `custom_answers_json`, phone numbers, emails, and *(V3)* bank transfer receipts.
+- **Protection:** Passwords hashed with random 16-byte salt + `crypto.scryptSync`; admin data only exposed behind `requireAdminAuth`; DB file excluded from Git.
+
+---
+
+## 11. Migration Rules
+Schema changes must:
+1. Be documented in `docs/DATABASE.md` first.
+2. Run idempotently on boot (e.g., `CREATE TABLE IF NOT EXISTS` or `PRAGMA table_info` column check before `ALTER TABLE ADD COLUMN`).
+3. Be verified by automated API tests (`npm run test:api`).
+4. Never destroy existing production rows in `northbound.sqlite`.
+
+---
+
+## 12. Seed Data
+- `server/seedData.ts` seeds 4 Northern Pakistan expeditions (`hunza-autumn`, `skardu-winter`, `fairy-meadows-trek`, `kumrat-katora`), 4 sample bookings, and the default admin (`admin@northbound.pk` / `admin`) **only** when their respective tables are empty.

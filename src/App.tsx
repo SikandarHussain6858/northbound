@@ -1,184 +1,216 @@
-import React, { useState } from 'react';
-import { Header } from './components/Header';
-import { HeroSearch, SearchFilters } from './components/HeroSearch';
-import { CategoryFilters } from './components/CategoryFilters';
-import { FeaturedHostels } from './components/FeaturedHostels';
-import { WhyUs } from './components/WhyUs';
+import React, { useState, useEffect } from 'react';
+import { Navbar } from './components/Navbar';
+import { Hero } from './components/Hero';
+import { Services } from './components/Services';
+import { Destinations } from './components/Destinations';
+import { UpcomingTrips } from './components/UpcomingTrips';
+import { BookingSteps } from './components/BookingSteps';
+import { PastTrips } from './components/PastTrips';
 import { Testimonials } from './components/Testimonials';
+import { BrandLogos } from './components/BrandLogos';
+import { Subscribe } from './components/Subscribe';
 import { Footer } from './components/Footer';
-import { MOCK_HOSTELS, HostelCategory } from './data/mockHostels';
-import { Building2, ArrowRight, ShieldCheck } from 'lucide-react';
+import { VideoModal, AuthModal } from './components/Modals';
+import { ReservationModal } from './components/ReservationModal';
+import { DestinationMarquee } from './components/DestinationMarquee';
+import { ScrollReveal } from './components/ScrollReveal';
+import { ScrollProgressBar } from './components/ScrollProgressBar';
+import { ScrollToTop } from './components/ScrollToTop';
+import { Trip } from './types/trip';
+import { usePublicTrips } from './services/api';
+
+// Admin Components (Version 1: Login + Simple Bookings Inbox)
+import { AdminLogin } from './components/admin/AdminLogin';
+import { AdminLayout } from './components/admin/AdminLayout';
+import { AdminBookingsView } from './components/admin/AdminBookingsView';
 
 export const App: React.FC = () => {
-  const [activeCategory, setActiveCategory] = useState<HostelCategory>('all');
-  const [currentUser, setCurrentUser] = useState<{ name: string; role: string } | null>(null);
-  const [isPartnerModalOpen, setIsPartnerModalOpen] = useState(false);
-  const [searchFilter, setSearchFilter] = useState<SearchFilters>({
-    destination: '',
-    checkIn: '',
-    checkOut: '',
-    guests: '',
-  });
+  const [currentHash, setCurrentHash] = useState<string>(() => (typeof window !== 'undefined' ? window.location.hash : ''));
+  const [videoModalOpen, setVideoModalOpen] = useState(false);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
+  const [selectedDestination, setSelectedDestination] = useState<{
+    name: string;
+    price: string;
+  } | null>(null);
 
-  // Filter hostels based on active category and destination search query
-  const filteredHostels = MOCK_HOSTELS.filter((hostel) => {
-    // Category match
-    const categoryMatch =
-      activeCategory === 'all' || hostel.category === activeCategory;
+  // Reservation Modal State
+  const [reservationModalOpen, setReservationModalOpen] = useState(false);
+  const [reservationTripId, setReservationTripId] = useState<string | null>(null);
+  const { trips: publicTrips } = usePublicTrips();
+  const reservationTrip: Trip | null =
+    (reservationTripId && publicTrips.find((t) => t.id === reservationTripId)) || null;
 
-    // Search query match (destination / city / area)
-    const query = searchFilter.destination.toLowerCase().trim();
-    const destinationMatch =
-      !query ||
-      hostel.city.toLowerCase().includes(query) ||
-      hostel.area.toLowerCase().includes(query) ||
-      hostel.name.toLowerCase().includes(query);
+  // Hash route listener for seamless admin navigation without external router bloat
+  useEffect(() => {
+    const handleHashChange = () => {
+      setCurrentHash(window.location.hash || '');
+    };
+    window.addEventListener('hashchange', handleHashChange);
+    return () => window.removeEventListener('hashchange', handleHashChange);
+  }, []);
 
-    return categoryMatch && destinationMatch;
-  });
-
-  const handleSearch = (filters: SearchFilters) => {
-    setSearchFilter(filters);
-    const listingsElement = document.getElementById('featured-hostels');
-    listingsElement?.scrollIntoView({ behavior: 'smooth' });
+  const handleOpenLogin = () => {
+    setAuthMode('login');
+    setAuthModalOpen(true);
   };
 
-  const handleCitySelect = (cityName: string) => {
-    // Strip parenthetical text like "Delhi (North & South Campus)" -> "Delhi"
-    const cleaned = cityName.split('(')[0].trim();
-    setSearchFilter((prev) => ({ ...prev, destination: cleaned }));
-    const listingsElement = document.getElementById('featured-hostels');
-    listingsElement?.scrollIntoView({ behavior: 'smooth' });
+  const handleOpenSignUp = () => {
+    setAuthMode('signup');
+    setAuthModalOpen(true);
   };
 
-  const handleResetFilters = () => {
-    setActiveCategory('all');
-    setSearchFilter({
-      destination: '',
-      checkIn: '',
-      checkOut: '',
-      guests: '',
-    });
+  const handleFindOutMore = () => {
+    document.getElementById('upcoming-trips')?.scrollIntoView({ behavior: 'smooth' });
   };
 
+  const handleSelectTrip = (name: string, price: string) => {
+    const matched =
+      publicTrips.find(
+        (t) =>
+          t.title.toLowerCase().includes(name.toLowerCase()) ||
+          t.destination.toLowerCase().includes(name.toLowerCase()) ||
+          name.toLowerCase().includes(t.destination.toLowerCase())
+      ) || publicTrips[0];
+
+    if (matched) {
+      setReservationTripId(matched.id);
+      setReservationModalOpen(true);
+      setSelectedDestination(null);
+    } else {
+      setSelectedDestination({ name, price });
+    }
+  };
+
+  // --- ROUTING BRANCH 1: ADMIN PANEL (Version 1 Step 1: Bookings Inbox) ---
+  if (currentHash.startsWith('#/admin')) {
+    if (currentHash === '#/admin/login') {
+      return <AdminLogin onLoginSuccess={() => (window.location.hash = '#/admin')} />;
+    }
+
+    return (
+      <AdminLayout activeRoute={currentHash}>
+        <AdminBookingsView />
+      </AdminLayout>
+    );
+  }
+
+  // --- ROUTING BRANCH 2: PUBLIC WEBSITE (Preserved 100% untouched) ---
   return (
-    <div className="min-h-screen bg-surface-bg flex flex-col font-sans text-slate-900 selection:bg-slate-200 selection:text-slate-900">
-      {/* 1. Sticky Navigation Header */}
-      <Header
-        user={currentUser}
-        onSignInSuccess={(name, role) => setCurrentUser({ name, role })}
-        onSignOut={() => setCurrentUser(null)}
-        onExploreClick={() => {
-          document.getElementById('featured-hostels')?.scrollIntoView({ behavior: 'smooth' });
-        }}
-        onWhyUsClick={() => {
-          document.getElementById('why-us')?.scrollIntoView({ behavior: 'smooth' });
-        }}
-        onReviewsClick={() => {
-          document.getElementById('reviews')?.scrollIntoView({ behavior: 'smooth' });
-        }}
-      />
+    <div className="min-h-screen bg-white text-[#475569] font-poppins selection:bg-[#0F162A]/10 selection:text-[#0F162A] relative overflow-x-hidden">
+      {/* 1. Navbar with Northbound by HBR Logo */}
+      <Navbar onLoginClick={handleOpenLogin} onSignUpClick={handleOpenSignUp} />
 
-      <main className="flex-1">
-        {/* 2. Hero Search Section */}
-        <HeroSearch
-          onSearch={handleSearch}
-          selectedCity={searchFilter.destination}
+      <ScrollProgressBar />
+
+      {/* 2. Main Content Flow */}
+      <main>
+        {/* Hero: animated, ever-changing Karakoram scene */}
+        <Hero
+          onFindOutMore={handleFindOutMore}
+          onPlayDemo={() => setVideoModalOpen(true)}
+          onBookTrip={handleSelectTrip}
         />
 
-        {/* 3. Category Filter Chips */}
-        <CategoryFilters
-          activeCategory={activeCategory}
-          onSelectCategory={(cat) => setActiveCategory(cat)}
-          filteredCount={filteredHostels.length}
-        />
+        {/* Scrolling strip of valleys we travel to */}
+        <DestinationMarquee />
 
-        {/* 4. Featured Hostels Grid & Cards */}
-        <FeaturedHostels
-          hostels={filteredHostels}
-          activeCategoryLabel={
-            activeCategory === 'all'
-              ? searchFilter.destination
-                ? `Properties in "${searchFilter.destination}"`
-                : 'All Verified Hostels & Stays'
-              : activeCategory.replace('_', ' ').toUpperCase()
-          }
-          onResetFilters={handleResetFilters}
-        />
+        <ScrollReveal>
+          <Services />
+        </ScrollReveal>
 
-        {/* 5. Trust & Value Pillars */}
-        <WhyUs />
+        <ScrollReveal>
+          <Destinations onSelectDestination={handleSelectTrip} />
+        </ScrollReveal>
 
-        {/* 6. Testimonials & Social Proof */}
-        <Testimonials />
+        <ScrollReveal>
+          <UpcomingTrips onBookTrip={handleSelectTrip} />
+        </ScrollReveal>
 
-        {/* 7. Host Partner CTA Banner (Clean Slate, No Coral Overuse) */}
-        <section className="py-12 sm:py-16 bg-slate-900 text-white relative overflow-hidden">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10 flex flex-col lg:flex-row items-center justify-between gap-8">
-            <div className="max-w-2xl text-center lg:text-left">
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-slate-800 text-slate-300 text-xs font-semibold uppercase tracking-wider mb-4 border border-slate-700">
-                <Building2 className="w-3.5 h-3.5" />
-                <span>Hostel Owners & PG Operators</span>
-              </div>
-              <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight mb-3">
-                List your hostel with zero onboarding fees
-              </h2>
-              <p className="text-base text-slate-400 font-normal leading-relaxed">
-                Connect directly with thousands of verified college students and travelers. Automated tenant KYC, on-time rent remittances, and no broker middlemen.
-              </p>
-            </div>
-            <div className="flex flex-col sm:flex-row gap-3 shrink-0">
-              <button
-                type="button"
-                onClick={() => setIsPartnerModalOpen(true)}
-                className="px-6 py-3 rounded-xl bg-white hover:bg-slate-100 text-slate-900 font-semibold text-sm flex items-center justify-center gap-2 shadow-sm transition-all focus:outline-none focus:ring-2 focus:ring-slate-300"
-              >
-                <span>Request Campus Audit</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-        </section>
+        <ScrollReveal>
+          <BookingSteps />
+        </ScrollReveal>
+
+        <ScrollReveal>
+          <PastTrips />
+        </ScrollReveal>
+
+        <ScrollReveal>
+          <Testimonials />
+        </ScrollReveal>
+
+        <ScrollReveal>
+          <BrandLogos />
+        </ScrollReveal>
+
+        <ScrollReveal>
+          <Subscribe />
+        </ScrollReveal>
       </main>
 
-      {/* 8. Comprehensive Footer */}
-      <Footer onCitySelect={handleCitySelect} />
+      {/* 3. Footer */}
+      <Footer />
 
-      {/* Host Partner Callback Modal */}
-      {isPartnerModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-100 text-slate-900 relative">
-            <div className="w-12 h-12 rounded-xl bg-slate-100 flex items-center justify-center mb-4">
-              <Building2 className="w-6 h-6 text-slate-800" />
-            </div>
-            <h3 className="text-2xl font-semibold mb-2">Hostel Partnership Desk</h3>
-            <p className="text-sm font-normal text-slate-600 mb-4 leading-relaxed">
-              Call our regional property onboarding team directly or schedule an on-site 40-point verification audit:
+      <ScrollToTop />
+
+      {/* Interactive Modals */}
+      <VideoModal
+        isOpen={videoModalOpen}
+        onClose={() => setVideoModalOpen(false)}
+      />
+
+      <AuthModal
+        isOpen={authModalOpen}
+        mode={authMode}
+        onClose={() => setAuthModalOpen(false)}
+        onSwitchMode={(mode) => setAuthMode(mode)}
+      />
+
+      {/* Public Reservation Modal directly connected to Store & Admin Panel */}
+      <ReservationModal
+        isOpen={reservationModalOpen}
+        onClose={() => setReservationModalOpen(false)}
+        trip={reservationTrip}
+      />
+
+      {/* Destination Quick-Booking Toast Notification */}
+      {selectedDestination && !reservationModalOpen && (
+        <div className="fixed bottom-6 right-6 z-50 bg-[#0F162A] text-white p-5 rounded-2xl shadow-2xl border border-white/10 max-w-sm animate-fadeIn flex items-center justify-between space-x-4">
+          <div>
+            <p className="text-xs uppercase tracking-wider text-slate-300 font-bold">
+              Reserve Your Place
             </p>
-            <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 text-sm font-semibold space-y-2 mb-6">
-              <div className="flex justify-between">
-                <span className="text-slate-500 font-normal">Phone Helpline:</span>
-                <span className="text-slate-900">+91 (011) 4590-HOSTEL</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500 font-normal">Direct WhatsApp:</span>
-                <span className="text-slate-900">+91 98104 22019</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500 font-normal">Partner Email:</span>
-                <span className="text-slate-900">partners@hostelwalah.com</span>
-              </div>
-            </div>
-            <div className="p-3 bg-emerald-50 rounded-xl text-xs text-emerald-800 border border-emerald-200 flex items-center gap-2 mb-6">
-              <ShieldCheck className="w-4 h-4 shrink-0" />
-              <span>We audit every property in person. No unverified listings permitted.</span>
-            </div>
+            <h4 className="font-volkhov font-bold text-lg text-white">
+              {selectedDestination.name}
+            </h4>
+            <p className="text-xs text-slate-300">
+              Trip rate: {selectedDestination.price}
+            </p>
+          </div>
+          <div className="flex items-center space-x-2">
             <button
-              type="button"
-              onClick={() => setIsPartnerModalOpen(false)}
-              className="w-full py-2.5 bg-slate-900 hover:bg-slate-800 text-white font-semibold rounded-xl text-sm transition-colors"
+              onClick={() => {
+                const matched =
+                  publicTrips.find(
+                    (t) =>
+                      t.title.toLowerCase().includes(selectedDestination.name.toLowerCase()) ||
+                      t.destination.toLowerCase().includes(selectedDestination.name.toLowerCase())
+                  ) || publicTrips[0];
+                if (matched) {
+                  setReservationTripId(matched.id);
+                  setReservationModalOpen(true);
+                }
+                setSelectedDestination(null);
+              }}
+              className="bg-white hover:bg-slate-100 text-[#0F162A] text-xs font-semibold px-4 py-2.5 rounded-lg transition-colors whitespace-nowrap shadow-sm"
             >
-              Close
+              Book Now
+            </button>
+            <button
+              onClick={() => setSelectedDestination(null)}
+              className="text-slate-400 hover:text-white p-1 text-sm"
+            >
+              ✕
             </button>
           </div>
         </div>

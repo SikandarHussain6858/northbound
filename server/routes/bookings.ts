@@ -1,0 +1,359 @@
+import { Router } from 'express';
+import crypto from 'node:crypto';
+import type { DatabaseSync } from 'node:sqlite';
+import type { BookingStatus, CustomAnswer } from '../../src/types/booking.js';
+import {
+  getLiveTripById,
+  mapBookingRow,
+  type BookingRow
+} from '../mappers.js';
+import {
+  createRequireAdminAuth,
+  type AuthenticatedRequest
+} from '../middleware/auth.js';
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const VALID_STATUSES: BookingStatus[] = ['Pending', 'Confirmed', 'Cancelled'];
+
+class HttpError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function generateBookingReference(db: DatabaseSync): string {
+  const year = new Date().getFullYear();
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const suffix = Math.floor(1000 + Math.random() * 9000);
+    const ref = `NB-${year}-${suffix}`;
+    const existing = db
+      .prepare('SELECT 1 FROM bookings WHERE booking_reference = ?')
+      .get(ref);
+    if (!existing) return ref;
+  }
+  return `NB-${year}-${Date.now().toString().slice(-5)}`;
+}
+
+export function createPublicBookingsRouter(db: DatabaseSync): Router {
+  const router = Router();
+
+  router.post('/', (req, res, next) => {
+    try {
+      const tripId = typeof req.body?.tripId === 'string' ? req.body.tripId.trim() : '';
+      const customerName =
+        typeof req.body?.customerName === 'string' ? req.body.customerName.trim() : '';
+      const phoneNumber =
+        typeof req.body?.phoneNumber === 'string' ? req.body.phoneNumber.trim() : '';
+      const email = typeof req.body?.email === 'string' ? req.body.email.trim() : '';
+      const numberOfParticipants = Number(req.body?.numberOfParticipants);
+      const specialRequests =
+        typeof req.body?.specialRequests === 'string' ? req.body.specialRequests.trim() : '';
+      const rawCustomAnswers = Array.isArray(req.body?.customAnswers)
+        ? (req.body.customAnswers as CustomAnswer[])
+        : [];
+
+      if (!tripId) {
+        throw new HttpError(400, 'Please select an expedition before submitting.');
+      }
+      if (customerName.length < 2) {
+        throw new HttpError(400, 'Full name must be at least 2 characters.');
+      }
+      if (phoneNumber.length < 7) {
+        throw new HttpError(400, 'Please enter a valid phone or WhatsApp number.');
+      }
+      if (!EMAIL_RE.test(email)) {
+        throw new HttpError(400, 'Please enter a valid email address.');
+      }
+      if (!Number.isInteger(numberOfParticipants) || numberOfParticipants < 1 || numberOfParticipants > 12) {
+        throw new HttpError(400, 'Number of guests must be an integer between 1 and 12.');
+      }
+
+      const answerMap = new Map<string, string | number | boolean>();
+      for (const ans of rawCustomAnswers) {
+        if (ans && typeof ans.fieldId === 'string') {
+          answerMap.set(ans.fieldId, ans.value);
+        }
+      }
+
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        const trip = getLiveTripById(db, tripId);
+        if (!trip || trip.status !== 'Published') {
+          throw new HttpError(404, 'Selected expedition was not found or is no longer open.');
+        }
+
+        const formattedAnswers: CustomAnswer[] = [];
+        for (const field of trip.customFields || []) {
+          const val = answerMap.get(field.id);
+          if (field.required) {
+            if (field.type === 'checkbox') {
+              if (!val) {
+                throw new HttpError(400, `Please check and agree to: "${field.label}"`);
+              }
+            } else if (val === undefined || val === null || String(val).trim() === '') {
+              throw new HttpError(400, `Please answer the required question: "${field.label}"`);
+            }
+          }
+          formattedAnswers.push({
+            fieldId: field.id,
+            label: field.label,
+            value: val !== undefined ? val : field.type === 'checkbox' ? false : 'Not answered'
+          });
+        }
+
+        if (trip.spotsLeft <= 0) {
+          throw new HttpError(409, 'This expedition is sold out.');
+        }
+        if (numberOfParticipants > trip.spotsLeft) {
+          throw new HttpError(
+            409,
+            `Only ${trip.spotsLeft} seat(s) left for ${trip.title}. Please adjust your guest count.`
+          );
+        }
+
+        const now = new Date().toISOString();
+        const bookingId = `bkg-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+        const bookingReference = generateBookingReference(db);
+        const totalBookingAmount = trip.pricePerPerson * numberOfParticipants;
+        const formattedAmount = `PKR ${totalBookingAmount.toLocaleString('en-US')}`;
+
+        const participants = [
+          { name: customerName },
+          ...Array.from({ length: Math.max(0, numberOfParticipants - 1) }).map((_, idx) => ({
+            name: `Guest ${idx + 2} (${customerName} Group)`
+          }))
+        ];
+
+        const payment = {
+          status: 'Unpaid',
+          amountReceived: 0,
+          notes: 'Awaiting customer deposit verification'
+        };
+
+        db.prepare(
+          `
+          INSERT INTO bookings (
+            id, booking_reference, trip_id, trip_title, customer_name, phone_number, email,
+            number_of_participants, participants_json, total_booking_amount, formatted_amount,
+            booking_date, booking_status, payment_json, special_requests, custom_answers_json,
+            created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?, ?, ?, ?)
+        `
+        ).run(
+          bookingId,
+          bookingReference,
+          trip.id,
+          trip.title,
+          customerName,
+          phoneNumber,
+          email,
+          numberOfParticipants,
+          JSON.stringify(participants),
+          totalBookingAmount,
+          formattedAmount,
+          now,
+          JSON.stringify(payment),
+          specialRequests || null,
+          JSON.stringify(formattedAnswers),
+          now,
+          now
+        );
+
+        db.prepare(
+          `
+          INSERT INTO booking_audit_logs (booking_id, timestamp, action, actor, note)
+          VALUES (?, ?, ?, ?, ?)
+        `
+        ).run(
+          bookingId,
+          now,
+          'Reservation Placed Online',
+          'Customer',
+          `Public website booking created for ${numberOfParticipants} seat(s)`
+        );
+
+        db.exec('COMMIT');
+
+        const createdRow = db
+          .prepare('SELECT * FROM bookings WHERE id = ?')
+          .get(bookingId) as unknown as BookingRow;
+        const updatedTrip = getLiveTripById(db, trip.id);
+
+        res.status(201).json({
+          booking: mapBookingRow(db, createdRow),
+          tripSpotsLeft: updatedTrip?.spotsLeft ?? Math.max(0, trip.spotsLeft - numberOfParticipants)
+        });
+      } catch (innerErr) {
+        db.exec('ROLLBACK');
+        throw innerErr;
+      }
+    } catch (err) {
+      if (err instanceof HttpError) {
+        res.status(err.status).json({ error: err.message });
+        return;
+      }
+      next(err);
+    }
+  });
+
+  return router;
+}
+
+export function createAdminBookingsRouter(db: DatabaseSync): Router {
+  const router = Router();
+  const requireAdminAuth = createRequireAdminAuth(db);
+
+  router.use(requireAdminAuth);
+
+  router.get('/', (req, res) => {
+    const statusFilter = typeof req.query.status === 'string' ? req.query.status : 'All';
+    const tripFilter = typeof req.query.tripId === 'string' ? req.query.tripId : 'All';
+    const search = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
+
+    const conditions: string[] = [];
+    const params: string[] = [];
+
+    if (statusFilter && statusFilter !== 'All') {
+      conditions.push('booking_status = ?');
+      params.push(statusFilter);
+    }
+    if (tripFilter && tripFilter !== 'All') {
+      conditions.push('trip_id = ?');
+      params.push(tripFilter);
+    }
+    if (search) {
+      conditions.push(
+        '(LOWER(customer_name) LIKE ? OR LOWER(phone_number) LIKE ? OR LOWER(booking_reference) LIKE ? OR LOWER(email) LIKE ?)'
+      );
+      const pattern = `%${search}%`;
+      params.push(pattern, pattern, pattern, pattern);
+    }
+
+    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    const rows = db
+      .prepare(`SELECT * FROM bookings ${whereClause} ORDER BY booking_date DESC, created_at DESC`)
+      .all(...params) as unknown as BookingRow[];
+
+    const countsRow = db
+      .prepare(
+        `
+        SELECT
+          COUNT(*) AS total,
+          COALESCE(SUM(CASE WHEN booking_status = 'Pending' THEN 1 ELSE 0 END), 0) AS pending,
+          COALESCE(SUM(CASE WHEN booking_status = 'Confirmed' THEN 1 ELSE 0 END), 0) AS confirmed,
+          COALESCE(SUM(CASE WHEN booking_status = 'Cancelled' THEN 1 ELSE 0 END), 0) AS cancelled
+        FROM bookings
+      `
+      )
+      .get() as { total: number; pending: number; confirmed: number; cancelled: number };
+
+    res.json({
+      bookings: rows.map((row) => mapBookingRow(db, row)),
+      counts: {
+        total: Number(countsRow.total),
+        pending: Number(countsRow.pending),
+        confirmed: Number(countsRow.confirmed),
+        cancelled: Number(countsRow.cancelled)
+      }
+    });
+  });
+
+  router.get('/:id', (req, res) => {
+    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const row = db
+      .prepare('SELECT * FROM bookings WHERE id = ?')
+      .get(id) as unknown as BookingRow | undefined;
+
+    if (!row) {
+      res.status(404).json({ error: 'Booking not found.' });
+      return;
+    }
+
+    res.json({ booking: mapBookingRow(db, row) });
+  });
+
+  router.patch('/:id/status', (req: AuthenticatedRequest, res, next) => {
+    try {
+      const nextStatus = req.body?.status as BookingStatus;
+      const note = typeof req.body?.note === 'string' ? req.body.note.trim() : '';
+
+      if (!VALID_STATUSES.includes(nextStatus)) {
+        throw new HttpError(400, 'Status must be Pending, Confirmed, or Cancelled.');
+      }
+
+      const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        const existing = db
+          .prepare('SELECT * FROM bookings WHERE id = ?')
+          .get(id) as unknown as BookingRow | undefined;
+
+        if (!existing) {
+          throw new HttpError(404, 'Booking not found.');
+        }
+
+        const previousStatus = existing.booking_status as BookingStatus;
+        if (previousStatus === nextStatus) {
+          db.exec('COMMIT');
+          res.json({ booking: mapBookingRow(db, existing) });
+          return;
+        }
+
+        if (previousStatus === 'Cancelled' && nextStatus !== 'Cancelled') {
+          const trip = getLiveTripById(db, existing.trip_id);
+          if (!trip) {
+            throw new HttpError(404, 'Associated trip not found.');
+          }
+          if (existing.number_of_participants > trip.spotsLeft) {
+            throw new HttpError(
+              409,
+              `Cannot re-open booking: only ${trip.spotsLeft} seat(s) remain on ${trip.title}.`
+            );
+          }
+        }
+
+        const now = new Date().toISOString();
+        db.prepare('UPDATE bookings SET booking_status = ?, updated_at = ? WHERE id = ?').run(
+          nextStatus,
+          now,
+          existing.id
+        );
+
+        const actor = req.adminUser?.name || 'Admin';
+        db.prepare(
+          `
+          INSERT INTO booking_audit_logs (booking_id, timestamp, action, actor, note)
+          VALUES (?, ?, ?, ?, ?)
+        `
+        ).run(
+          existing.id,
+          now,
+          `Status changed to ${nextStatus}`,
+          actor,
+          note || `Updated from ${previousStatus} to ${nextStatus}`
+        );
+
+        db.exec('COMMIT');
+
+        const updated = db
+          .prepare('SELECT * FROM bookings WHERE id = ?')
+          .get(existing.id) as unknown as BookingRow;
+
+        res.json({ booking: mapBookingRow(db, updated) });
+      } catch (innerErr) {
+        db.exec('ROLLBACK');
+        throw innerErr;
+      }
+    } catch (err) {
+      if (err instanceof HttpError) {
+        res.status(err.status).json({ error: err.message });
+        return;
+      }
+      next(err);
+    }
+  });
+
+  return router;
+}
