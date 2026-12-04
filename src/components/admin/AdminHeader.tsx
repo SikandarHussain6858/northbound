@@ -8,25 +8,38 @@ interface AdminHeaderProps {
 }
 
 export const AdminHeader: React.FC<AdminHeaderProps> = ({ onMenuToggle, activeRoute }) => {
-  const getPageMeta = (): { title: string; breadcrumb: string } => {
+  const getPageMeta = (): { title: string; subtitle: string } => {
     if (activeRoute.startsWith('#/admin/trips')) {
-      return { title: 'Trips & Expeditions', breadcrumb: 'Trips' };
+      return {
+        title: 'Trips',
+        subtitle: 'Create trips, manage seats, and share booking links'
+      };
     }
     if (activeRoute.startsWith('#/admin/audience')) {
-      return { title: 'Audience & Marketing', breadcrumb: 'Audience' };
+      return {
+        title: 'Customers',
+        subtitle: 'Past travelers, newsletter subscribers, and trip announcements'
+      };
     }
     if (activeRoute.startsWith('#/admin/finance')) {
-      return { title: 'Finance & P&L', breadcrumb: 'Finance' };
+      return {
+        title: 'Finance',
+        subtitle: 'Track payments collected, trip expenses, and net profit'
+      };
     }
     if (activeRoute.startsWith('#/admin/settings')) {
-      return { title: 'Company Settings', breadcrumb: 'Settings' };
+      return {
+        title: 'Settings',
+        subtitle: 'Company profile, contact info, and bank transfer details'
+      };
     }
-    return { title: 'Bookings Inbox', breadcrumb: 'Bookings' };
+    return {
+      title: 'Bookings',
+      subtitle: 'Review new seat requests and confirm payments'
+    };
   };
 
-  const { title: pageTitle, breadcrumb } = getPageMeta();
-  const getPageTitle = () => pageTitle;
-  const getBreadcrumb = () => breadcrumb;
+  const { title: pageTitle, subtitle } = getPageMeta();
 
   const formattedDate = new Date().toLocaleDateString('en-US', {
     weekday: 'short',
@@ -52,16 +65,14 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({ onMenuToggle, activeRo
           <Menu className="w-5 h-5" />
         </button>
 
-        {/* Breadcrumb & Title */}
+        {/* Single Clear Page Title & Subtitle */}
         <div>
-          <div className="flex items-center space-x-2 text-xs text-slate-400 font-medium">
-            <span>Admin</span>
-            <span>/</span>
-            <span className="text-slate-700 capitalize font-semibold">{getBreadcrumb()}</span>
-          </div>
           <h1 className="font-volkhov font-bold text-lg sm:text-xl text-slate-900 leading-tight">
-            {getPageTitle()}
+            {pageTitle}
           </h1>
+          <p className="text-xs text-slate-500 mt-0.5 hidden sm:block">
+            {subtitle}
+          </p>
         </div>
       </div>
 

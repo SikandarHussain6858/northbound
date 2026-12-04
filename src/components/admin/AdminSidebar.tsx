@@ -31,32 +31,32 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
   const navItems = [
     {
       id: 'bookings',
-      label: 'Bookings Inbox',
+      label: 'Bookings',
       path: '#/admin/bookings',
       icon: CalendarCheck,
       badge: pendingBookingsCount > 0 ? pendingBookingsCount : undefined
     },
     {
       id: 'trips',
-      label: 'Trips & Expeditions',
+      label: 'Trips',
       path: '#/admin/trips',
       icon: Compass
     },
     {
-      id: 'audience',
-      label: 'Audience & Marketing',
-      path: '#/admin/audience',
-      icon: Users
-    },
-    {
       id: 'finance',
-      label: 'Finance & P&L',
+      label: 'Finance',
       path: '#/admin/finance',
       icon: Wallet
     },
     {
+      id: 'audience',
+      label: 'Customers',
+      path: '#/admin/audience',
+      icon: Users
+    },
+    {
       id: 'settings',
-      label: 'Company Settings',
+      label: 'Settings',
       path: '#/admin/settings',
       icon: Settings
     }

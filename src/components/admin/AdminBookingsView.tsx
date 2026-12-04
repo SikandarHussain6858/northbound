@@ -11,11 +11,13 @@ import {
   RefreshCw,
   Download,
   MessageCircle,
-  Copy
+  Copy,
+  Mail
 } from 'lucide-react';
 import { api, BookingCounts, notifyTripsRefresh, usePublicTrips } from '../../services/api';
 import { Booking, BookingStatus } from '../../types/booking';
 import { BookingDetailModal } from './BookingDetailModal';
+import { RowActionMenu, type RowActionItem } from './RowActionMenu';
 import { ADMIN_BOOKINGS_UPDATED_EVENT } from './AdminLayout';
 
 export const AdminBookingsView: React.FC = () => {
@@ -180,99 +182,153 @@ export const AdminBookingsView: React.FC = () => {
         </div>
       )}
 
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h2 className="font-volkhov font-bold text-2xl text-slate-900">
-            Bookings Inbox
-          </h2>
-          <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-            Review incoming website reservations, inspect participant answers, and confirm or cancel seats
-          </p>
+      {/* Needs Attention Callout */}
+      {pendingCount > 0 && statusFilter === 'All' && (
+        <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center space-x-3">
+            <div className="w-9 h-9 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+              <Clock className="w-4 h-4" />
+            </div>
+            <div>
+              <p className="text-xs sm:text-sm font-bold text-amber-950">
+                {pendingCount} {pendingCount === 1 ? 'booking needs' : 'bookings need'} your review
+              </p>
+              <p className="text-xs text-amber-800">
+                Verify payment receipts or confirm seats so travelers get their confirmation email.
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={() => setStatusFilter('Pending')}
+            className="self-start sm:self-auto px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold transition-colors shrink-0"
+          >
+            Review Pending ({pendingCount})
+          </button>
         </div>
+      )}
+
+      {/* Metrics Row (Click to Filter) */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
+        <button
+          type="button"
+          onClick={() => setStatusFilter('All')}
+          className={`p-4 rounded-2xl border text-left transition-all cursor-pointer ${
+            statusFilter === 'All'
+              ? 'bg-slate-900 text-white border-slate-900 shadow-sm'
+              : 'bg-white border-slate-200/80 hover:bg-slate-50 text-slate-900'
+          }`}
+        >
+          <div className="flex items-center justify-between mb-1">
+            <span
+              className={`text-[11px] font-semibold uppercase tracking-wider ${
+                statusFilter === 'All' ? 'text-white/80' : 'text-slate-500'
+              }`}
+            >
+              All Bookings
+            </span>
+            <CalendarCheck
+              className={`w-4 h-4 ${statusFilter === 'All' ? 'text-white/80' : 'text-slate-400'}`}
+            />
+          </div>
+          <div className="font-volkhov font-bold text-2xl">{totalCount}</div>
+        </button>
 
         <button
-          onClick={() => void fetchBookings(true)}
-          disabled={isRefreshing}
-          className="inline-flex items-center space-x-2 self-start sm:self-auto px-4 py-2.5 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 shadow-xs transition-all disabled:opacity-60"
+          type="button"
+          onClick={() => setStatusFilter('Pending')}
+          className={`p-4 rounded-2xl border text-left transition-all cursor-pointer ${
+            statusFilter === 'Pending'
+              ? 'bg-amber-600 text-white border-amber-600 shadow-sm'
+              : 'bg-white border-slate-200/80 hover:bg-slate-50 text-slate-900'
+          }`}
         >
-          <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
-          <span>{isRefreshing ? 'Refreshing...' : 'Refresh Bookings'}</span>
+          <div className="flex items-center justify-between mb-1">
+            <span
+              className={`text-[11px] font-semibold uppercase tracking-wider ${
+                statusFilter === 'Pending' ? 'text-white/85' : 'text-amber-700'
+              }`}
+            >
+              Pending
+            </span>
+            <Clock
+              className={`w-4 h-4 ${statusFilter === 'Pending' ? 'text-white/85' : 'text-amber-600'}`}
+            />
+          </div>
+          <div
+            className={`font-volkhov font-bold text-2xl ${
+              statusFilter === 'Pending' ? 'text-white' : 'text-amber-900'
+            }`}
+          >
+            {pendingCount}
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setStatusFilter('Confirmed')}
+          className={`p-4 rounded-2xl border text-left transition-all cursor-pointer ${
+            statusFilter === 'Confirmed'
+              ? 'bg-emerald-700 text-white border-emerald-700 shadow-sm'
+              : 'bg-white border-slate-200/80 hover:bg-slate-50 text-slate-900'
+          }`}
+        >
+          <div className="flex items-center justify-between mb-1">
+            <span
+              className={`text-[11px] font-semibold uppercase tracking-wider ${
+                statusFilter === 'Confirmed' ? 'text-white/85' : 'text-emerald-700'
+              }`}
+            >
+              Confirmed
+            </span>
+            <CheckCircle
+              className={`w-4 h-4 ${
+                statusFilter === 'Confirmed' ? 'text-white/85' : 'text-emerald-600'
+              }`}
+            />
+          </div>
+          <div
+            className={`font-volkhov font-bold text-2xl ${
+              statusFilter === 'Confirmed' ? 'text-white' : 'text-emerald-900'
+            }`}
+          >
+            {confirmedCount}
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setStatusFilter('Cancelled')}
+          className={`p-4 rounded-2xl border text-left transition-all cursor-pointer ${
+            statusFilter === 'Cancelled'
+              ? 'bg-rose-700 text-white border-rose-700 shadow-sm'
+              : 'bg-white border-slate-200/80 hover:bg-slate-50 text-slate-900'
+          }`}
+        >
+          <div className="flex items-center justify-between mb-1">
+            <span
+              className={`text-[11px] font-semibold uppercase tracking-wider ${
+                statusFilter === 'Cancelled' ? 'text-white/85' : 'text-rose-700'
+              }`}
+            >
+              Cancelled
+            </span>
+            <XCircle
+              className={`w-4 h-4 ${
+                statusFilter === 'Cancelled' ? 'text-white/85' : 'text-rose-600'
+              }`}
+            />
+          </div>
+          <div
+            className={`font-volkhov font-bold text-2xl ${
+              statusFilter === 'Cancelled' ? 'text-white' : 'text-rose-900'
+            }`}
+          >
+            {cancelledCount}
+          </div>
         </button>
       </div>
 
-      {/* Metrics Row */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
-        <div
-          onClick={() => setStatusFilter('All')}
-          className={`p-4 rounded-2xl border transition-all cursor-pointer ${
-            statusFilter === 'All'
-              ? 'bg-slate-900 text-white border-slate-900 shadow-sm'
-              : 'bg-white border-slate-200/80 hover:bg-slate-50'
-          }`}
-        >
-          <div className="flex items-center justify-between mb-1">
-            <span className="text-[11px] font-semibold uppercase tracking-wider opacity-70">
-              Total Bookings
-            </span>
-            <CalendarCheck className="w-4 h-4 opacity-70" />
-          </div>
-          <div className="font-volkhov font-bold text-2xl">{totalCount}</div>
-        </div>
-
-        <div
-          onClick={() => setStatusFilter('Pending')}
-          className={`p-4 rounded-2xl border transition-all cursor-pointer ${
-            statusFilter === 'Pending'
-              ? 'bg-amber-600 text-white border-amber-600 shadow-sm'
-              : 'bg-white border-slate-200/80 hover:bg-slate-50'
-          }`}
-        >
-          <div className="flex items-center justify-between mb-1">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-amber-700">
-              Pending
-            </span>
-            <Clock className="w-4 h-4 text-amber-600" />
-          </div>
-          <div className="font-volkhov font-bold text-2xl text-amber-900">{pendingCount}</div>
-        </div>
-
-        <div
-          onClick={() => setStatusFilter('Confirmed')}
-          className={`p-4 rounded-2xl border transition-all cursor-pointer ${
-            statusFilter === 'Confirmed'
-              ? 'bg-emerald-700 text-white border-emerald-700 shadow-sm'
-              : 'bg-white border-slate-200/80 hover:bg-slate-50'
-          }`}
-        >
-          <div className="flex items-center justify-between mb-1">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-emerald-700">
-              Confirmed
-            </span>
-            <CheckCircle className="w-4 h-4 text-emerald-600" />
-          </div>
-          <div className="font-volkhov font-bold text-2xl text-emerald-900">{confirmedCount}</div>
-        </div>
-
-        <div
-          onClick={() => setStatusFilter('Cancelled')}
-          className={`p-4 rounded-2xl border transition-all cursor-pointer ${
-            statusFilter === 'Cancelled'
-              ? 'bg-rose-700 text-white border-rose-700 shadow-sm'
-              : 'bg-white border-slate-200/80 hover:bg-slate-50'
-          }`}
-        >
-          <div className="flex items-center justify-between mb-1">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-rose-700">
-              Cancelled
-            </span>
-            <XCircle className="w-4 h-4 text-rose-600" />
-          </div>
-          <div className="font-volkhov font-bold text-2xl text-rose-900">{cancelledCount}</div>
-        </div>
-      </div>
-
-      {/* Search & Multi-facet Filter Bar */}
+      {/* Search & Filter Bar */}
       <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs space-y-3">
         <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
           {/* Search Input */}
@@ -282,20 +338,19 @@ export const AdminBookingsView: React.FC = () => {
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Search by customer name, phone, email, or reference (e.g. NB-2026)..."
+              placeholder="Search traveler name, phone, email, or NB reference..."
               className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-slate-900/30"
             />
           </div>
 
-          {/* Filter Dropdowns */}
+          {/* Filter Controls */}
           <div className="flex flex-wrap items-center gap-2">
-            {/* Trip Filter */}
             <select
               value={tripFilter}
               onChange={(e) => setTripFilter(e.target.value)}
-              className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-slate-900/30 bg-white"
+              className="px-3 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-slate-900/30 bg-white"
             >
-              <option value="All">All Expeditions</option>
+              <option value="All">All Trips</option>
               {trips.map((t) => (
                 <option key={t.id} value={t.id}>
                   {t.title}
@@ -303,84 +358,82 @@ export const AdminBookingsView: React.FC = () => {
               ))}
             </select>
 
-            {tripFilter !== 'All' && (
-              <>
-                <button
-                  onClick={() => void api.downloadTripManifestCsv(tripFilter)}
-                  className="inline-flex items-center space-x-1.5 px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-semibold transition-colors"
-                  title="Export Passenger Manifest CSV for this expedition"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>Export Manifest CSV</span>
-                </button>
-                <button
-                  onClick={async () => {
-                    try {
-                      const res = await api.getConfirmedPhones(tripFilter);
-                      if (res.phones.length === 0) {
-                        showNotice('No confirmed phone numbers for this expedition yet.');
-                        return;
-                      }
-                      await navigator.clipboard.writeText(res.phones.join(', '));
-                      showNotice(`Copied ${res.count} confirmed phone number(s) to clipboard.`);
-                    } catch (err) {
-                      showNotice(err instanceof Error ? err.message : 'Failed to copy phone numbers.');
-                    }
-                  }}
-                  className="inline-flex items-center space-x-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 text-xs font-semibold transition-colors"
-                  title="Copy Confirmed Phone Numbers"
-                >
-                  <Copy className="w-3.5 h-3.5" />
-                  <span>Copy Confirmed Phones</span>
-                </button>
-              </>
-            )}
-
-            {/* Status Filter */}
-            <select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value as any)}
-              className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-slate-900/30 bg-white"
+            <button
+              onClick={() => void fetchBookings(true)}
+              disabled={isRefreshing}
+              className="inline-flex items-center space-x-1.5 px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-all disabled:opacity-60"
             >
-              <option value="All">All Statuses</option>
-              <option value="Pending">Pending</option>
-              <option value="Confirmed">Confirmed</option>
-              <option value="Cancelled">Cancelled</option>
-            </select>
+              <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+              <span>{isRefreshing ? 'Refreshing...' : 'Refresh'}</span>
+            </button>
           </div>
         </div>
+
+        {/* Contextual Trip Actions */}
+        {tripFilter !== 'All' && (
+          <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs text-slate-500 font-medium">
+              Quick tools for selected trip:
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                onClick={() => void api.downloadTripManifestCsv(tripFilter)}
+                className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-semibold transition-colors"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Download Passenger List (CSV)</span>
+              </button>
+              <button
+                onClick={async () => {
+                  try {
+                    const res = await api.getConfirmedPhones(tripFilter);
+                    if (res.phones.length === 0) {
+                      showNotice('No confirmed phone numbers for this trip yet.');
+                      return;
+                    }
+                    await navigator.clipboard.writeText(res.phones.join(', '));
+                    showNotice(`Copied ${res.count} confirmed phone number(s) to clipboard.`);
+                  } catch (err) {
+                    showNotice(err instanceof Error ? err.message : 'Failed to copy phone numbers.');
+                  }
+                }}
+                className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 text-xs font-semibold transition-colors"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                <span>Copy Confirmed Phones</span>
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* Bookings Data Table */}
+      {/* Bookings Data Table (5 Scannable Columns) */}
       <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider font-semibold border-b border-slate-100">
               <tr>
-                <th className="px-5 py-4">Reference</th>
-                <th className="px-5 py-4">Customer</th>
-                <th className="px-5 py-4">Selected Trip</th>
-                <th className="px-5 py-4">Guests</th>
-                <th className="px-5 py-4">Total Amount</th>
-                <th className="px-5 py-4">Booking Date</th>
-                <th className="px-5 py-4">Status</th>
-                <th className="px-5 py-4 text-right">Actions</th>
+                <th className="px-5 py-3.5">Traveler</th>
+                <th className="px-5 py-3.5">Trip &amp; Seats</th>
+                <th className="px-5 py-3.5">Payment</th>
+                <th className="px-5 py-3.5">Status</th>
+                <th className="px-5 py-3.5 text-right">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 font-medium">
               {isLoading ? (
                 <tr>
-                  <td colSpan={8} className="p-10 text-center text-slate-400">
-                    Loading bookings from database...
+                  <td colSpan={5} className="p-10 text-center text-slate-400">
+                    Loading bookings...
                   </td>
                 </tr>
               ) : filteredBookings.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="p-10 text-center text-slate-400">
+                  <td colSpan={5} className="p-10 text-center text-slate-400">
                     <CalendarCheck className="w-8 h-8 text-slate-300 mx-auto mb-2" />
                     <p className="text-sm font-semibold text-slate-600">No bookings found</p>
                     <p className="text-xs text-slate-400 mt-1">
-                      No records match the active search or filters.
+                      Try clearing your search or switching the status filter above.
                     </p>
                   </td>
                 </tr>
@@ -388,51 +441,108 @@ export const AdminBookingsView: React.FC = () => {
                 filteredBookings.map((b) => {
                   const dateStr = new Date(b.bookingDate).toLocaleDateString('en-US', {
                     month: 'short',
-                    day: 'numeric',
-                    year: 'numeric'
+                    day: 'numeric'
                   });
+                  const digits = b.phoneNumber.replace(/\D/g, '');
+                  const waNum = digits.startsWith('92')
+                    ? digits
+                    : digits.startsWith('0')
+                    ? `92${digits.slice(1)}`
+                    : digits;
+                  const trip = trips.find((t) => t.id === b.tripId);
+                  const groupPart = trip?.whatsappGroupLink
+                    ? ` Join our trip WhatsApp group: ${trip.whatsappGroupLink}`
+                    : '';
+                  const waHref = `https://wa.me/${waNum}?text=${encodeURIComponent(
+                    `Assalam-o-Alaikum ${b.customerName}, regarding your Northbound booking ${b.bookingReference} (${b.tripTitle}).${groupPart}`
+                  )}`;
+
+                  const menuItems: RowActionItem[] = [
+                    {
+                      label: 'View Full Details',
+                      icon: <Eye className="w-3.5 h-3.5" />,
+                      onClick: () => handleOpenDetails(b)
+                    },
+                    {
+                      label: 'Message on WhatsApp',
+                      icon: <MessageCircle className="w-3.5 h-3.5 text-emerald-600" />,
+                      href: waHref
+                    },
+                    {
+                      label: 'Resend Email',
+                      icon: <Mail className="w-3.5 h-3.5 text-slate-500" />,
+                      onClick: async () => {
+                        try {
+                          await api.resendBookingEmail(b.id);
+                          showNotice(`Resent email to ${b.email}.`);
+                        } catch (err) {
+                          showNotice(err instanceof Error ? err.message : 'Failed to resend email.');
+                        }
+                      }
+                    }
+                  ];
+
+                  if (b.bookingStatus !== 'Cancelled') {
+                    menuItems.push({
+                      label: 'Cancel Booking',
+                      icon: <XCircle className="w-3.5 h-3.5" />,
+                      danger: true,
+                      disabled: updatingId === b.id,
+                      onClick: () => setCancelCandidate(b)
+                    });
+                  }
+
+                  const hasReceiptWaiting = b.bookingStatus === 'Pending' && Boolean(b.paymentReceiptUrl);
 
                   return (
                     <tr
                       key={b.id}
-                      className="hover:bg-slate-50/80 transition-colors cursor-pointer group"
+                      className="hover:bg-slate-50/80 transition-colors cursor-pointer"
                       onClick={() => handleOpenDetails(b)}
                     >
-                      {/* Reference */}
-                      <td className="px-5 py-4 font-mono font-bold text-slate-900 group-hover:text-slate-950">
-                        {b.bookingReference}
-                      </td>
-
-                      {/* Customer */}
+                      {/* Traveler */}
                       <td className="px-5 py-4">
-                        <div className="font-semibold text-slate-900">{b.customerName}</div>
-                        <div className="text-[11px] text-slate-400">{b.phoneNumber}</div>
+                        <div className="font-semibold text-slate-900 text-sm">{b.customerName}</div>
+                        <div className="text-[11px] text-slate-500 mt-0.5 flex items-center space-x-2">
+                          <span>{b.phoneNumber}</span>
+                          <span>·</span>
+                          <span className="font-mono text-slate-600">{b.bookingReference}</span>
+                        </div>
                       </td>
 
-                      {/* Selected Trip */}
-                      <td className="px-5 py-4 text-slate-700 max-w-[160px] truncate">
-                        {b.tripTitle}
+                      {/* Trip & Seats */}
+                      <td className="px-5 py-4">
+                        <div className="font-semibold text-slate-800 max-w-[220px] truncate">
+                          {b.tripTitle}
+                        </div>
+                        <div className="text-[11px] text-slate-500 mt-0.5">
+                          {b.numberOfParticipants} {b.numberOfParticipants === 1 ? 'seat' : 'seats'} · Booked {dateStr}
+                        </div>
                       </td>
 
-                      {/* Number of participants */}
-                      <td className="px-5 py-4 text-slate-700">
-                        <span className="font-semibold text-slate-900">
-                          {b.numberOfParticipants}
-                        </span>{' '}
-                        {b.numberOfParticipants === 1 ? 'person' : 'persons'}
+                      {/* Payment */}
+                      <td className="px-5 py-4">
+                        <div className="font-bold text-slate-900">
+                          {b.formattedAmount || `PKR ${b.totalBookingAmount.toLocaleString()}`}
+                        </div>
+                        <div className="mt-1">
+                          {hasReceiptWaiting ? (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                              Receipt Uploaded
+                            </span>
+                          ) : b.payment.status === 'Paid' ? (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700">
+                              Paid
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600">
+                              Unpaid
+                            </span>
+                          )}
+                        </div>
                       </td>
 
-                      {/* Total Amount */}
-                      <td className="px-5 py-4 font-bold text-slate-900">
-                        {b.formattedAmount || `PKR ${b.totalBookingAmount.toLocaleString()}`}
-                      </td>
-
-                      {/* Booking Date */}
-                      <td className="px-5 py-4 text-slate-500 whitespace-nowrap">
-                        {dateStr}
-                      </td>
-
-                      {/* Booking Status */}
+                      {/* Status */}
                       <td className="px-5 py-4">
                         <span
                           className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold ${
@@ -447,32 +557,13 @@ export const AdminBookingsView: React.FC = () => {
                         </span>
                       </td>
 
-                      {/* Actions */}
+                      {/* Single Primary Action + More Menu */}
                       <td
                         className="px-5 py-4 text-right"
                         onClick={(e) => e.stopPropagation()}
                       >
-                        <div className="flex items-center justify-end space-x-1.5">
-                          <button
-                            onClick={() => handleOpenDetails(b)}
-                            title="Open Full Details"
-                            className="p-1.5 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors border border-slate-200/80"
-                          >
-                            <Eye className="w-3.5 h-3.5" />
-                          </button>
-
-                          {b.bookingStatus === 'Pending' && (
-                            <button
-                              disabled={updatingId === b.id}
-                              onClick={() => void handleQuickConfirm(b)}
-                              title="Confirm Reservation"
-                              className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-[11px] shadow-xs transition-all disabled:opacity-50"
-                            >
-                              {updatingId === b.id ? '...' : 'Confirm'}
-                            </button>
-                          )}
-
-                          {b.bookingStatus === 'Pending' && b.paymentReceiptUrl && (
+                        <div className="flex items-center justify-end space-x-2">
+                          {hasReceiptWaiting ? (
                             <button
                               disabled={updatingId === b.id}
                               onClick={async () => {
@@ -488,40 +579,28 @@ export const AdminBookingsView: React.FC = () => {
                                   setUpdatingId(null);
                                 }
                               }}
-                              title="Verify Payment & Confirm"
-                              className="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-[11px] shadow-xs transition-all disabled:opacity-50"
+                              className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs transition-colors disabled:opacity-50"
                             >
-                              Verify &amp; Confirm
+                              {updatingId === b.id ? 'Saving...' : 'Verify & Confirm'}
                             </button>
-                          )}
-
-                          <a
-                            href={(() => {
-                              const digits = b.phoneNumber.replace(/\D/g, '');
-                              const waNum = digits.startsWith('92') ? digits : digits.startsWith('0') ? `92${digits.slice(1)}` : digits;
-                              const trip = trips.find((t) => t.id === b.tripId);
-                              const groupPart = trip?.whatsappGroupLink ? ` Join our trip WhatsApp group: ${trip.whatsappGroupLink}` : '';
-                              const text = encodeURIComponent(`Assalam-o-Alaikum ${b.customerName}, regarding your Northbound booking ${b.bookingReference} (${b.tripTitle}).${groupPart}`);
-                              return `https://wa.me/${waNum}?text=${text}`;
-                            })()}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            title="Message on WhatsApp"
-                            className="p-1.5 rounded-lg text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 transition-colors border border-slate-200/80"
-                          >
-                            <MessageCircle className="w-3.5 h-3.5" />
-                          </a>
-
-                          {b.bookingStatus !== 'Cancelled' && (
+                          ) : b.bookingStatus === 'Pending' ? (
                             <button
                               disabled={updatingId === b.id}
-                              onClick={() => setCancelCandidate(b)}
-                              title="Cancel Booking"
-                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors border border-slate-200/80 disabled:opacity-50"
+                              onClick={() => void handleQuickConfirm(b)}
+                              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs transition-colors disabled:opacity-50"
                             >
-                              <XCircle className="w-3.5 h-3.5" />
+                              {updatingId === b.id ? 'Saving...' : 'Confirm'}
+                            </button>
+                          ) : (
+                            <button
+                              onClick={() => handleOpenDetails(b)}
+                              className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold text-xs transition-colors"
+                            >
+                              View
                             </button>
                           )}
+
+                          <RowActionMenu items={menuItems} />
                         </div>
                       </td>
                     </tr>
