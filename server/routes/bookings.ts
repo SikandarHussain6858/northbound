@@ -1,7 +1,10 @@
 import { Router } from 'express';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { syncBookingToSheets } from '../services/sheetsSync.js';
+import { sendBookingEmail } from '../services/emailService.js';
 import type { BookingStatus, CustomAnswer } from '../../src/types/booking.js';
 import {
   getLiveTripById,
@@ -184,6 +187,7 @@ export function createPublicBookingsRouter(db: DatabaseSync): Router {
 
         const booking = mapBookingRow(db, createdRow);
         syncBookingToSheets('booking_created', booking);
+        void sendBookingEmail(db, 'booking_pending', booking, trip);
 
         res.status(201).json({
           booking,
@@ -200,6 +204,81 @@ export function createPublicBookingsRouter(db: DatabaseSync): Router {
       }
       next(err);
     }
+  });
+
+  router.post('/:bookingReference/payment-proof', (req, res) => {
+    const rawRef = Array.isArray(req.params.bookingReference)
+      ? req.params.bookingReference[0]
+      : req.params.bookingReference;
+    const bookingReference = (rawRef || '').trim();
+    const row = db
+      .prepare('SELECT * FROM bookings WHERE booking_reference = ?')
+      .get(bookingReference) as BookingRow | undefined;
+
+    if (!row) {
+      res.status(404).json({ error: 'Booking reference not found.' });
+      return;
+    }
+
+    const body = req.body ?? {};
+    const paymentReference = typeof body.paymentReference === 'string' ? body.paymentReference.trim() : '';
+    const mimeType = typeof body.mimeType === 'string' ? body.mimeType.trim().toLowerCase() : '';
+    const fileBase64 = typeof body.fileBase64 === 'string' ? body.fileBase64.trim() : '';
+
+    const allowedMimes: Record<string, string> = {
+      'image/jpeg': 'jpg',
+      'image/jpg': 'jpg',
+      'image/png': 'png',
+      'image/webp': 'webp',
+      'application/pdf': 'pdf'
+    };
+
+    const ext = allowedMimes[mimeType];
+    if (!ext) {
+      res.status(400).json({ error: 'Invalid receipt file type. Allowed: JPG, PNG, WEBP, or PDF.' });
+      return;
+    }
+
+    if (!fileBase64) {
+      res.status(400).json({ error: 'Receipt file content is required.' });
+      return;
+    }
+
+    const cleanBase64 = fileBase64.includes(',') ? fileBase64.split(',')[1] : fileBase64;
+    const buffer = Buffer.from(cleanBase64, 'base64');
+    if (buffer.length === 0 || buffer.length > 5 * 1024 * 1024) {
+      res.status(400).json({ error: 'Receipt file must be between 1 byte and 5 MB.' });
+      return;
+    }
+
+    const uploadsDir = path.resolve(process.cwd(), 'server', 'uploads', 'receipts');
+    fs.mkdirSync(uploadsDir, { recursive: true });
+    const safeRef = bookingReference.replace(/[^A-Za-z0-9_-]/g, '');
+    const filename = `${safeRef}-${Date.now()}.${ext}`;
+    fs.writeFileSync(path.join(uploadsDir, filename), buffer);
+
+    const receiptUrl = `/api/admin/uploads/receipts/${filename}`;
+    const now = new Date().toISOString();
+
+    db.prepare(
+      'UPDATE bookings SET payment_receipt_url = ?, payment_reference = ? WHERE id = ?'
+    ).run(receiptUrl, paymentReference || row.payment_reference || null, row.id);
+
+    db.prepare(
+      `
+      INSERT INTO booking_audit_logs (booking_id, timestamp, action, actor, note)
+      VALUES (?, ?, ?, ?, ?)
+    `
+    ).run(
+      row.id,
+      now,
+      'Payment Proof Uploaded',
+      row.customer_name,
+      paymentReference ? `Transaction ID: ${paymentReference}` : 'Receipt uploaded by traveler'
+    );
+
+    const updated = db.prepare('SELECT * FROM bookings WHERE id = ?').get(row.id) as unknown as BookingRow;
+    res.json({ booking: mapBookingRow(db, updated) });
   });
 
   return router;
@@ -347,6 +426,10 @@ export function createAdminBookingsRouter(db: DatabaseSync): Router {
 
         const updatedBooking = mapBookingRow(db, updated);
         syncBookingToSheets('booking_status_updated', updatedBooking);
+        if (nextStatus === 'Confirmed') {
+          const trip = getLiveTripById(db, updatedBooking.tripId);
+          void sendBookingEmail(db, 'booking_confirmed', updatedBooking, trip);
+        }
 
         res.json({ booking: updatedBooking });
       } catch (innerErr) {
@@ -358,6 +441,76 @@ export function createAdminBookingsRouter(db: DatabaseSync): Router {
         res.status(err.status).json({ error: err.message });
         return;
       }
+      next(err);
+    }
+  });
+
+  router.post('/:id/verify-payment', (req: AuthenticatedRequest, res) => {
+    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const existing = db.prepare('SELECT * FROM bookings WHERE id = ?').get(id) as BookingRow | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Booking not found.' });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const actor = req.adminUser?.email || 'admin';
+    const payment = {
+      status: 'Paid',
+      method: 'Bank Transfer',
+      amountReceived: existing.total_booking_amount,
+      paymentDate: now,
+      notes: existing.payment_reference ? `Verified ref: ${existing.payment_reference}` : 'Verified by admin'
+    };
+
+    db.prepare(
+      `
+      UPDATE bookings
+      SET booking_status = 'Confirmed',
+          payment_json = ?,
+          payment_verified_at = ?,
+          payment_verified_by = ?
+      WHERE id = ?
+    `
+    ).run(JSON.stringify(payment), now, actor, existing.id);
+
+    db.prepare(
+      `
+      INSERT INTO booking_audit_logs (booking_id, timestamp, action, actor, note)
+      VALUES (?, ?, ?, ?, ?)
+    `
+    ).run(
+      existing.id,
+      now,
+      'Payment Verified & Confirmed',
+      actor,
+      existing.payment_reference ? `Verified transaction ${existing.payment_reference}` : 'Payment verified'
+    );
+
+    const updated = db.prepare('SELECT * FROM bookings WHERE id = ?').get(existing.id) as unknown as BookingRow;
+    const updatedBooking = mapBookingRow(db, updated);
+    syncBookingToSheets('booking_status_updated', updatedBooking);
+    const trip = getLiveTripById(db, updatedBooking.tripId);
+    void sendBookingEmail(db, 'booking_confirmed', updatedBooking, trip);
+
+    res.json({ booking: updatedBooking });
+  });
+
+  router.post('/:id/resend-email', async (req, res, next) => {
+    try {
+      const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+      const existing = db.prepare('SELECT * FROM bookings WHERE id = ?').get(id) as BookingRow | undefined;
+      if (!existing) {
+        res.status(404).json({ error: 'Booking not found.' });
+        return;
+      }
+
+      const booking = mapBookingRow(db, existing);
+      const trip = getLiveTripById(db, booking.tripId);
+      const template = booking.bookingStatus === 'Confirmed' ? 'booking_confirmed' : 'booking_pending';
+      const result = await sendBookingEmail(db, template, booking, trip);
+      res.json({ ok: true, template, ...result });
+    } catch (err) {
       next(err);
     }
   });

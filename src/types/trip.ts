@@ -47,6 +47,7 @@ export interface Trip {
   excluded: string[];
   instructions: string[];
   customFields?: TripCustomField[]; // Dynamic Google Form style reservation fields
+  whatsappGroupLink?: string;       // Optional WhatsApp group invite link
   status: TripStatus;             // Draft | Published | Completed
   isFinanciallyReconciled?: boolean; // Trip finance closed & reconciled
   reconciledAt?: string;          // ISO date timestamp when reconciled

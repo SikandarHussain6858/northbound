@@ -47,5 +47,9 @@ export interface Booking {
   payment: PaymentDetails;
   specialRequests?: string;
   customAnswers?: CustomAnswer[]; // Customer responses to Google Form style trip questions
+  paymentReceiptUrl?: string;
+  paymentReference?: string;
+  paymentVerifiedAt?: string;
+  paymentVerifiedBy?: string;
   auditTrail: BookingAuditLog[];
 }

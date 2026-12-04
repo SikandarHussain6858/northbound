@@ -1,16 +1,18 @@
 import express, { type Request, type Response, type NextFunction } from 'express';
+import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { initDatabase } from './db.js';
 import { createTripsRouter, createAdminTripsRouter } from './routes/trips.js';
 import { createPublicBookingsRouter, createAdminBookingsRouter } from './routes/bookings.js';
 import { createAuthRouter } from './routes/auth.js';
+import { createRequireAdminAuth } from './middleware/auth.js';
 
 export function createApp(dbPath?: string) {
   const db = initDatabase(dbPath);
   const app = express();
 
-  app.use(express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '8mb' }));
 
   app.get('/api/health', (_req, res) => {
     const tripCount = db.prepare('SELECT COUNT(*) AS count FROM trips').get() as { count: number };
@@ -28,6 +30,22 @@ export function createApp(dbPath?: string) {
   app.use('/api/admin', createAuthRouter(db));
   app.use('/api/admin/trips', createAdminTripsRouter(db));
   app.use('/api/admin/bookings', createAdminBookingsRouter(db));
+
+  const requireAdminAuth = createRequireAdminAuth(db);
+  app.get('/api/admin/uploads/receipts/:filename', requireAdminAuth, (req, res) => {
+    const rawName = Array.isArray(req.params.filename) ? req.params.filename[0] : req.params.filename;
+    const safeName = path.basename(rawName || '');
+    if (!safeName || safeName !== rawName) {
+      res.status(400).json({ error: 'Invalid receipt filename.' });
+      return;
+    }
+    const filePath = path.resolve(process.cwd(), 'server', 'uploads', 'receipts', safeName);
+    if (!fs.existsSync(filePath)) {
+      res.status(404).json({ error: 'Receipt file not found.' });
+      return;
+    }
+    res.sendFile(filePath);
+  });
 
   // Unknown API route handler
   app.use('/api', (_req, res) => {

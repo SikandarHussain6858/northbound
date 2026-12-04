@@ -241,6 +241,46 @@ export const api = {
     link.click();
     link.remove();
     URL.revokeObjectURL(url);
+  },
+
+  async uploadPaymentProof(
+    bookingReference: string,
+    payload: { paymentReference?: string; fileName: string; mimeType: string; fileBase64: string }
+  ): Promise<Booking> {
+    const data = await request<{ booking: Booking }>(
+      `/bookings/${encodeURIComponent(bookingReference)}/payment-proof`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      },
+      false
+    );
+    return data.booking;
+  },
+
+  async verifyBookingPayment(id: string): Promise<Booking> {
+    const data = await request<{ booking: Booking }>(
+      `/admin/bookings/${encodeURIComponent(id)}/verify-payment`,
+      { method: 'POST' },
+      true
+    );
+    return data.booking;
+  },
+
+  async resendBookingEmail(id: string): Promise<{ ok: boolean; template: string; status: string }> {
+    return request<{ ok: boolean; template: string; status: string }>(
+      `/admin/bookings/${encodeURIComponent(id)}/resend-email`,
+      { method: 'POST' },
+      true
+    );
+  },
+
+  async getConfirmedPhones(tripId: string): Promise<{ tripId: string; count: number; phones: string[] }> {
+    return request<{ tripId: string; count: number; phones: string[] }>(
+      `/admin/trips/${encodeURIComponent(tripId)}/confirmed-phones`,
+      {},
+      true
+    );
   }
 };
 

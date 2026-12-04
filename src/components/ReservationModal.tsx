@@ -25,6 +25,10 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
   const [validationError, setValidationError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [confirmedBooking, setConfirmedBooking] = useState<Booking | null>(null);
+  const [paymentRefInput, setPaymentRefInput] = useState('');
+  const [receiptUploading, setReceiptUploading] = useState(false);
+  const [receiptUploaded, setReceiptUploaded] = useState(false);
+  const [receiptError, setReceiptError] = useState('');
 
   useEffect(() => {
     if (trip && trip.spotsLeft > 0 && guestsCount > trip.spotsLeft) {
@@ -101,6 +105,40 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
     }
   };
 
+  const handleReceiptFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !confirmedBooking) return;
+    if (file.size > 5 * 1024 * 1024) {
+      setReceiptError('File size must be 5 MB or less.');
+      return;
+    }
+    setReceiptError('');
+    setReceiptUploading(true);
+    const reader = new FileReader();
+    reader.onload = async () => {
+      try {
+        const result = typeof reader.result === 'string' ? reader.result : '';
+        const updated = await api.uploadPaymentProof(confirmedBooking.bookingReference, {
+          paymentReference: paymentRefInput.trim() || undefined,
+          fileName: file.name,
+          mimeType: file.type,
+          fileBase64: result
+        });
+        setConfirmedBooking(updated);
+        setReceiptUploaded(true);
+      } catch (err) {
+        setReceiptError(err instanceof Error ? err.message : 'Failed to upload receipt.');
+      } finally {
+        setReceiptUploading(false);
+      }
+    };
+    reader.onerror = () => {
+      setReceiptError('Could not read the selected file.');
+      setReceiptUploading(false);
+    };
+    reader.readAsDataURL(file);
+  };
+
   const handleClose = () => {
     setConfirmedBooking(null);
     setCustomerName('');
@@ -155,6 +193,40 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
                 <span className="text-slate-400">Status:</span>
                 <span className="font-semibold text-amber-700">Pending Review</span>
               </div>
+            </div>
+
+            {/* Optional IBFT Receipt Upload */}
+            <div className="bg-emerald-50/70 p-4 rounded-2xl border border-emerald-200/80 max-w-xs mx-auto text-left space-y-2.5 text-xs">
+              <p className="font-semibold text-emerald-950">
+                Upload IBFT Receipt (Optional)
+              </p>
+              {receiptUploaded ? (
+                <p className="text-emerald-700 font-medium">
+                  Receipt uploaded! Our team will verify and confirm your seat shortly.
+                </p>
+              ) : (
+                <>
+                  <input
+                    type="text"
+                    value={paymentRefInput}
+                    onChange={(e) => setPaymentRefInput(e.target.value)}
+                    placeholder="Transaction / IBFT ID (optional)"
+                    className="w-full px-3 py-2 rounded-lg border border-emerald-200 bg-white text-xs text-slate-900 focus:outline-none"
+                  />
+                  <label className="block">
+                    <span className="sr-only">Choose receipt file</span>
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,application/pdf"
+                      disabled={receiptUploading}
+                      onChange={handleReceiptFileChange}
+                      className="block w-full text-[11px] text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-emerald-700 file:text-white hover:file:bg-emerald-800 cursor-pointer"
+                    />
+                  </label>
+                  {receiptUploading && <p className="text-emerald-700">Uploading receipt...</p>}
+                  {receiptError && <p className="text-rose-600 font-medium">{receiptError}</p>}
+                </>
+              )}
             </div>
 
             <p className="text-xs text-slate-400 pt-2">

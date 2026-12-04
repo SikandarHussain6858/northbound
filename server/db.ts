@@ -116,7 +116,43 @@ export function initDatabase(dbPath?: string): DatabaseSync {
       expires_at INTEGER NOT NULL,
       created_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS email_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      booking_id TEXT NOT NULL REFERENCES bookings(id) ON DELETE CASCADE,
+      recipient_email TEXT NOT NULL,
+      template TEXT NOT NULL,
+      subject TEXT NOT NULL,
+      status TEXT NOT NULL,
+      provider TEXT NOT NULL,
+      error_message TEXT,
+      created_at TEXT NOT NULL
+    );
   `);
+
+  // Idempotent Phase 3 column migrations
+  const tripCols = (db.prepare('PRAGMA table_info(trips)').all() as Array<{ name: string }>).map(
+    (c) => c.name
+  );
+  if (!tripCols.includes('whatsapp_group_link')) {
+    db.exec('ALTER TABLE trips ADD COLUMN whatsapp_group_link TEXT');
+  }
+
+  const bookingCols = (db.prepare('PRAGMA table_info(bookings)').all() as Array<{ name: string }>).map(
+    (c) => c.name
+  );
+  if (!bookingCols.includes('payment_receipt_url')) {
+    db.exec('ALTER TABLE bookings ADD COLUMN payment_receipt_url TEXT');
+  }
+  if (!bookingCols.includes('payment_reference')) {
+    db.exec('ALTER TABLE bookings ADD COLUMN payment_reference TEXT');
+  }
+  if (!bookingCols.includes('payment_verified_at')) {
+    db.exec('ALTER TABLE bookings ADD COLUMN payment_verified_at TEXT');
+  }
+  if (!bookingCols.includes('payment_verified_by')) {
+    db.exec('ALTER TABLE bookings ADD COLUMN payment_verified_by TEXT');
+  }
 
   seedDatabase(db);
   return db;

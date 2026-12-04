@@ -130,8 +130,8 @@ export function createAdminTripsRouter(db: DatabaseSync): Router {
         duration, price_per_person, formatted_price, group_size, total_seats,
         badge, badge_color, image, fallback_image, additional_images_json,
         description, highlights_json, itinerary_json, included_json, excluded_json,
-        instructions_json, custom_fields_json, status, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        instructions_json, custom_fields_json, whatsapp_group_link, status, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `
     ).run(
       tripId,
@@ -159,6 +159,7 @@ export function createAdminTripsRouter(db: DatabaseSync): Router {
       JSON.stringify(Array.isArray(body.excluded) ? body.excluded : []),
       JSON.stringify(Array.isArray(body.instructions) ? body.instructions : []),
       JSON.stringify(Array.isArray(body.customFields) ? body.customFields : []),
+      typeof body.whatsappGroupLink === 'string' && body.whatsappGroupLink.trim() ? body.whatsappGroupLink.trim() : null,
       status,
       now,
       now
@@ -214,7 +215,7 @@ export function createAdminTripsRouter(db: DatabaseSync): Router {
         formatted_price = ?, group_size = ?, total_seats = ?, badge = ?, badge_color = ?,
         image = ?, fallback_image = ?, additional_images_json = ?, description = ?,
         highlights_json = ?, itinerary_json = ?, included_json = ?, excluded_json = ?,
-        instructions_json = ?, custom_fields_json = ?, status = ?, updated_at = ?
+        instructions_json = ?, custom_fields_json = ?, whatsapp_group_link = ?, status = ?, updated_at = ?
       WHERE id = ?
     `
     ).run(
@@ -242,6 +243,7 @@ export function createAdminTripsRouter(db: DatabaseSync): Router {
       JSON.stringify(Array.isArray(body.excluded) ? body.excluded : existing.excluded),
       JSON.stringify(Array.isArray(body.instructions) ? body.instructions : existing.instructions),
       JSON.stringify(Array.isArray(body.customFields) ? body.customFields : existing.customFields ?? []),
+      body.whatsappGroupLink !== undefined ? (body.whatsappGroupLink || null) : (existing.whatsappGroupLink ?? null),
       status,
       now,
       id
@@ -390,6 +392,45 @@ export function createAdminTripsRouter(db: DatabaseSync): Router {
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="manifest-${id}.csv"`);
     res.send(lines.join('\r\n'));
+  });
+
+  router.get('/:id/confirmed-phones', (req, res) => {
+    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const trip = getLiveTripById(db, id);
+    if (!trip) {
+      res.status(404).json({ error: 'Expedition not found.' });
+      return;
+    }
+
+    const rows = db
+      .prepare(
+        `
+        SELECT DISTINCT phone_number, customer_name
+        FROM bookings
+        WHERE trip_id = ? AND booking_status = 'Confirmed'
+        ORDER BY booking_date ASC
+      `
+      )
+      .all(id) as Array<{ phone_number: string; customer_name: string }>;
+
+    const formatPkPhone = (raw: string): string => {
+      const digits = raw.replace(/\D/g, '');
+      if (digits.startsWith('92')) return `+${digits}`;
+      if (digits.startsWith('0')) return `+92${digits.slice(1)}`;
+      return raw.startsWith('+') ? raw : `+${digits}`;
+    };
+
+    const phones = rows.map((r) => ({
+      customerName: r.customer_name,
+      phone: formatPkPhone(r.phone_number)
+    }));
+
+    res.json({
+      tripId: id,
+      count: phones.length,
+      phones: phones.map((p) => p.phone),
+      entries: phones
+    });
   });
 
   return router;

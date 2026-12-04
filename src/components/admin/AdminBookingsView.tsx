@@ -9,7 +9,9 @@ import {
   AlertCircle,
   CheckCircle2,
   RefreshCw,
-  Download
+  Download,
+  MessageCircle,
+  Copy
 } from 'lucide-react';
 import { api, BookingCounts, notifyTripsRefresh, usePublicTrips } from '../../services/api';
 import { Booking, BookingStatus } from '../../types/booking';
@@ -294,14 +296,36 @@ export const AdminBookingsView: React.FC = () => {
             </select>
 
             {tripFilter !== 'All' && (
-              <button
-                onClick={() => void api.downloadTripManifestCsv(tripFilter)}
-                className="inline-flex items-center space-x-1.5 px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-semibold transition-colors"
-                title="Export Passenger Manifest CSV for this expedition"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>Export Manifest CSV</span>
-              </button>
+              <>
+                <button
+                  onClick={() => void api.downloadTripManifestCsv(tripFilter)}
+                  className="inline-flex items-center space-x-1.5 px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-semibold transition-colors"
+                  title="Export Passenger Manifest CSV for this expedition"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Export Manifest CSV</span>
+                </button>
+                <button
+                  onClick={async () => {
+                    try {
+                      const res = await api.getConfirmedPhones(tripFilter);
+                      if (res.phones.length === 0) {
+                        showNotice('No confirmed phone numbers for this expedition yet.');
+                        return;
+                      }
+                      await navigator.clipboard.writeText(res.phones.join(', '));
+                      showNotice(`Copied ${res.count} confirmed phone number(s) to clipboard.`);
+                    } catch (err) {
+                      showNotice(err instanceof Error ? err.message : 'Failed to copy phone numbers.');
+                    }
+                  }}
+                  className="inline-flex items-center space-x-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 text-xs font-semibold transition-colors"
+                  title="Copy Confirmed Phone Numbers"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>Copy Confirmed Phones</span>
+                </button>
+              </>
             )}
 
             {/* Status Filter */}
@@ -439,6 +463,46 @@ export const AdminBookingsView: React.FC = () => {
                               {updatingId === b.id ? '...' : 'Confirm'}
                             </button>
                           )}
+
+                          {b.bookingStatus === 'Pending' && b.paymentReceiptUrl && (
+                            <button
+                              disabled={updatingId === b.id}
+                              onClick={async () => {
+                                try {
+                                  setUpdatingId(b.id);
+                                  await api.verifyBookingPayment(b.id);
+                                  await fetchBookings(false);
+                                  notifyTripsRefresh();
+                                  showNotice(`Payment verified & booking ${b.bookingReference} confirmed!`);
+                                } catch (err) {
+                                  showNotice(err instanceof Error ? err.message : 'Failed to verify payment.');
+                                } finally {
+                                  setUpdatingId(null);
+                                }
+                              }}
+                              title="Verify Payment & Confirm"
+                              className="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-[11px] shadow-xs transition-all disabled:opacity-50"
+                            >
+                              Verify &amp; Confirm
+                            </button>
+                          )}
+
+                          <a
+                            href={(() => {
+                              const digits = b.phoneNumber.replace(/\D/g, '');
+                              const waNum = digits.startsWith('92') ? digits : digits.startsWith('0') ? `92${digits.slice(1)}` : digits;
+                              const trip = trips.find((t) => t.id === b.tripId);
+                              const groupPart = trip?.whatsappGroupLink ? ` Join our trip WhatsApp group: ${trip.whatsappGroupLink}` : '';
+                              const text = encodeURIComponent(`Assalam-o-Alaikum ${b.customerName}, regarding your Northbound booking ${b.bookingReference} (${b.tripTitle}).${groupPart}`);
+                              return `https://wa.me/${waNum}?text=${text}`;
+                            })()}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title="Message on WhatsApp"
+                            className="p-1.5 rounded-lg text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 transition-colors border border-slate-200/80"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" />
+                          </a>
 
                           {b.bookingStatus !== 'Cancelled' && (
                             <button

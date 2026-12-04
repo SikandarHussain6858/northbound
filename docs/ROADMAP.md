@@ -33,7 +33,7 @@ This roadmap tracks completed work and lays out the exact step-wise plan for the
 
 ---
 
-## Phase 3 (Version 3) — Fast Payment Verification, Automated Emails & WhatsApp Handoff `[NEXT]`
+## Phase 3 (Version 3) — Fast Payment Verification, Automated Emails & WhatsApp Handoff `[COMPLETED ✅]`
 **Goal:** Cut manual WhatsApp/bank cross-checking to one click, automate Pending & Confirmed emails, and streamline WhatsApp Group onboarding safely within Meta's rules.
 
 ### Deliverables
@@ -56,7 +56,7 @@ This roadmap tracks completed work and lays out the exact step-wise plan for the
 
 ---
 
-## Phase 4 (Version 4) — Permanent Traveler Database & Marketing
+## Phase 4 (Version 4) — Permanent Traveler Database & Marketing `[NEXT]`
 **Goal:** Turn every past traveler and website visitor into a reusable, segmented marketing audience for new trip launches.
 
 ### Deliverables

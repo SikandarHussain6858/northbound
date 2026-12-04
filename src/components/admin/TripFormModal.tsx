@@ -129,6 +129,9 @@ export const TripFormModal: React.FC<TripFormModalProps> = ({
   const [customFields, setCustomFields] = useState<TripCustomField[]>(
     initialTrip?.customFields ? [...initialTrip.customFields] : []
   );
+  const [whatsappGroupLink, setWhatsappGroupLink] = useState<string>(
+    initialTrip?.whatsappGroupLink || ''
+  );
 
   // Arrays
   const [highlights, setHighlights] = useState<string[]>(
@@ -335,6 +338,7 @@ export const TripFormModal: React.FC<TripFormModalProps> = ({
       excluded: excluded.filter((i) => i.trim().length > 0),
       instructions: instructions.filter((i) => i.trim().length > 0),
       customFields: customFields.filter((f) => f.label.trim().length > 0),
+      whatsappGroupLink: whatsappGroupLink.trim() || undefined,
       status,
       createdAt: initialTrip?.createdAt || new Date().toISOString(),
       updatedAt: new Date().toISOString()
@@ -870,6 +874,23 @@ export const TripFormModal: React.FC<TripFormModalProps> = ({
                     </button>
                   ))}
                 </div>
+              </div>
+
+              {/* WhatsApp Group Link */}
+              <div className="mb-4 p-3 rounded-xl bg-emerald-50/60 border border-emerald-200/70">
+                <label className="block text-xs font-semibold text-emerald-900 mb-1">
+                  Trip WhatsApp Group Invite Link (Optional)
+                </label>
+                <input
+                  type="url"
+                  value={whatsappGroupLink}
+                  onChange={(e) => setWhatsappGroupLink(e.target.value)}
+                  placeholder="https://chat.whatsapp.com/..."
+                  className="w-full px-3 py-2 rounded-lg border border-emerald-200 bg-white text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
+                />
+                <p className="text-[11px] text-emerald-700 mt-1">
+                  Included automatically in Confirmation Emails and Admin WhatsApp messages.
+                </p>
               </div>
 
               {/* Questions List */}

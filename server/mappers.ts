@@ -28,6 +28,7 @@ export interface TripRow {
   excluded_json: string;
   instructions_json: string;
   custom_fields_json: string;
+  whatsapp_group_link?: string | null;
   status: string;
   created_at: string;
   updated_at: string;
@@ -51,6 +52,10 @@ export interface BookingRow {
   payment_json: string;
   special_requests: string | null;
   custom_answers_json: string;
+  payment_receipt_url?: string | null;
+  payment_reference?: string | null;
+  payment_verified_at?: string | null;
+  payment_verified_by?: string | null;
 }
 
 export function mapTripRow(row: TripRow): Trip {
@@ -86,6 +91,7 @@ export function mapTripRow(row: TripRow): Trip {
     excluded: JSON.parse(row.excluded_json),
     instructions: JSON.parse(row.instructions_json),
     customFields: JSON.parse(row.custom_fields_json),
+    whatsappGroupLink: row.whatsapp_group_link ?? undefined,
     status: row.status as Trip['status'],
     createdAt: row.created_at,
     updatedAt: row.updated_at
@@ -148,6 +154,10 @@ export function mapBookingRow(db: DatabaseSync, row: BookingRow): Booking {
     payment: JSON.parse(row.payment_json),
     specialRequests: row.special_requests ?? undefined,
     customAnswers: JSON.parse(row.custom_answers_json),
+    paymentReceiptUrl: row.payment_receipt_url ?? undefined,
+    paymentReference: row.payment_reference ?? undefined,
+    paymentVerifiedAt: row.payment_verified_at ?? undefined,
+    paymentVerifiedBy: row.payment_verified_by ?? undefined,
     auditTrail: getAuditTrail(db, row.id)
   };
 }
