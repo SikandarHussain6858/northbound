@@ -9,7 +9,7 @@
 ---
 
 ## 2. Naming Conventions
-- **Tables:** `snake_case`, plural (`trips`, `bookings`, `booking_audit_logs`, `admin_users`, `admin_sessions`, `customers`)
+- **Tables:** `snake_case`, plural (`trips`, `bookings`, `booking_audit_logs`, `admin_users`, `admin_sessions`, `email_logs`, `customers`, `payment_transactions`, `expenses`, `refunds`, `company_settings`)
 - **Columns:** `snake_case` (`price_per_person`, `booking_status`, `created_at`)
 - **JSON Columns:** Suffixed with `_json` (`custom_fields_json`, `participants_json`, `custom_answers_json`)
 - **Primary Keys:** `id TEXT PRIMARY KEY` (prefixed strings like `bkg-...`, `adm-01`, or slug IDs for trips), or `INTEGER PRIMARY KEY AUTOINCREMENT` for append-only logs
@@ -20,21 +20,15 @@
 
 ## 3. Tables
 
-### Live Tables (V1)
+### Live Tables (V1–V5)
 
 #### `trips`
 - **Purpose:** Stores curated Northern Pakistan expeditions, pricing, capacity, itinerary, and per-trip registration form schema (`custom_fields_json`).
-- **Columns:** `id`, `title`, `destination`, `location`, `season`, `dates`, `departure_date`, `return_date`, `duration`, `price_per_person`, `formatted_price`, `group_size`, `total_seats`, `badge`, `badge_color`, `image`, `fallback_image`, `additional_images_json`, `description`, `highlights_json`, `itinerary_json`, `included_json`, `excluded_json`, `instructions_json`, `custom_fields_json`, `status` (`Draft` | `Published` | `Completed`), `created_at`, `updated_at`.
-- **Planned Column Additions:**
-  - *(V2)* `google_sheet_id TEXT` (optional per-trip or global sheet sync)
-  - *(V3)* `whatsapp_group_link TEXT` (`https://chat.whatsapp.com/...`)
+- **Columns:** `id`, `title`, `destination`, `location`, `season`, `dates`, `departure_date`, `return_date`, `duration`, `price_per_person`, `formatted_price`, `group_size`, `total_seats`, `badge`, `badge_color`, `image`, `fallback_image`, `additional_images_json`, `description`, `highlights_json`, `itinerary_json`, `included_json`, `excluded_json`, `instructions_json`, `custom_fields_json`, `whatsapp_group_link`, `status` (`Draft` | `Published` | `Completed`), `is_financially_reconciled`, `reconciled_at`, `created_at`, `updated_at`.
 
 #### `bookings`
 - **Purpose:** Stores every customer reservation submitted via the website or admin panel.
-- **Columns:** `id`, `booking_reference` (UNIQUE, `NB-YYYY-XXXX`), `trip_id` (FK → `trips.id`), `trip_title`, `customer_name`, `phone_number`, `email`, `number_of_participants`, `participants_json`, `total_booking_amount`, `formatted_amount`, `booking_date`, `booking_status` (`Pending` | `Confirmed` | `Cancelled`), `payment_json`, `special_requests`, `custom_answers_json`, `created_at`, `updated_at`.
-- **Planned Column Additions:**
-  - *(V3)* `payment_receipt_url TEXT`, `payment_reference TEXT`, `payment_verified_at TEXT`, `payment_verified_by TEXT`
-  - *(V4)* `customer_id TEXT REFERENCES customers(id)`
+- **Columns:** `id`, `booking_reference` (UNIQUE, `NB-YYYY-XXXX`), `trip_id` (FK → `trips.id`), `trip_title`, `customer_name`, `phone_number`, `email`, `number_of_participants`, `participants_json`, `total_booking_amount`, `formatted_amount`, `booking_date`, `booking_status` (`Pending` | `Confirmed` | `Cancelled`), `payment_json`, `special_requests`, `custom_answers_json`, `payment_receipt_url`, `payment_reference`, `payment_verified_at`, `payment_verified_by`, `created_at`, `updated_at`.
 
 #### `booking_audit_logs`
 - **Purpose:** Immutable chronological history of every booking creation, status change, and payment verification.
@@ -48,20 +42,29 @@
 - **Purpose:** Active 24-hour Bearer sessions for authenticated admins.
 - **Columns:** `token` (PK), `user_id` (FK → `admin_users.id` ON DELETE CASCADE), `expires_at`, `created_at`.
 
----
+#### `email_logs` *(Live — V3)*
+- **Purpose:** Track automated Pending & Confirmed booking emails for delivery tracking and manual retry.
+- **Columns:** `id` (AUTOINCREMENT), `booking_id` (FK → `bookings.id` ON DELETE CASCADE), `recipient_email`, `template`, `subject`, `status`, `provider`, `error_message`, `created_at`.
 
-### Planned Tables (V3–V5)
-
-#### `email_logs` *(Planned — V3)*
-- **Purpose:** Track automated Pending & Confirmed emails (and New Trip Launch emails) for reliability and retry.
-- **Columns:** `id`, `booking_id` (nullable FK), `recipient_email`, `template` (`booking_pending` | `booking_confirmed` | `trip_launch`), `status` (`sent` | `failed`), `provider_message_id`, `error_message`, `created_at`.
-
-#### `customers` *(Planned — V4)*
+#### `customers` *(Live — V4)*
 - **Purpose:** Permanent traveler & marketing audience database auto-populated from bookings and footer newsletter subscriptions.
 - **Columns:** `id`, `full_name`, `email` (UNIQUE, case-insensitive), `phone_number`, `source` (`booking` | `newsletter`), `marketing_opt_in` (INTEGER 0/1), `trips_count` (INTEGER), `last_trip_id`, `last_trip_title`, `tags_json`, `created_at`, `updated_at`.
 
-#### `expenses`, `refunds`, `payment_transactions`, `company_settings` *(Planned — V5)*
-- **Purpose:** Back per-trip finance management (P&L, vendor bills, refunds) and editable company bank/contact details.
+#### `payment_transactions` *(Live — V5)*
+- **Purpose:** Ledger of full or partial customer payments linked to bookings and trips.
+- **Columns:** `id`, `booking_id` (FK → `bookings.id` ON DELETE CASCADE), `booking_reference`, `customer_name`, `trip_id`, `trip_title`, `amount`, `payment_date`, `payment_method`, `reference_number`, `notes`, `recorded_by`, `created_at`.
+
+#### `expenses` *(Live — V5)*
+- **Purpose:** Trip-linked and company overhead expenses with paid/unpaid status tracking.
+- **Columns:** `id`, `trip_id`, `trip_title`, `category`, `amount`, `date`, `payment_method`, `is_paid` (INTEGER 0/1), `description`, `vendor_or_recipient`, `receipt_attachment`, `recorded_by`, `created_at`, `updated_at`.
+
+#### `refunds` *(Live — V5)*
+- **Purpose:** Customer refund registry linked to bookings and trips.
+- **Columns:** `id`, `booking_id` (FK → `bookings.id` ON DELETE CASCADE), `booking_reference`, `customer_name`, `trip_id`, `trip_title`, `amount`, `reason`, `date`, `payment_method`, `status` (`Completed` | `Pending` | `Rejected`), `transaction_reference`, `notes`, `recorded_by`, `created_at`.
+
+#### `company_settings` *(Live — V5)*
+- **Purpose:** Editable company profile, contact details, social links, and IBFT/bank instructions (`id = 'default'`).
+- **Columns:** `id` (PK), `company_name`, `tagline`, `introduction`, `contact_email`, `support_phone`, `whatsapp_number`, `office_address`, `social_links_json`, `bank_details_json`, `updated_at`.
 
 ---
 

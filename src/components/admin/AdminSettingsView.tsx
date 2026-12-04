@@ -1,18 +1,48 @@
-import React, { useState } from 'react';
-import { Save, CheckCircle2, Building, Mail, Share2 } from 'lucide-react';
-import { useSettings, store } from '../../data/store';
-import { CompanySettings } from '../../types/settings';
+import React, { useState, useEffect } from 'react';
+import { Save, CheckCircle2, Building, Mail, Share2, Landmark, AlertCircle } from 'lucide-react';
+import { api } from '../../services/api';
+import { DEFAULT_COMPANY_SETTINGS, CompanySettings } from '../../types/settings';
 
 export const AdminSettingsView: React.FC = () => {
-  const currentSettings = useSettings();
-  const [formData, setFormData] = useState<CompanySettings>(currentSettings);
+  const [formData, setFormData] = useState<CompanySettings>(DEFAULT_COMPANY_SETTINGS);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
   const [savedSuccess, setSavedSuccess] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  useEffect(() => {
+    let active = true;
+    void api
+      .getAdminSettings()
+      .then((s) => {
+        if (active) setFormData(s);
+      })
+      .catch((err) => {
+        if (active) setError(err instanceof Error ? err.message : 'Failed to load company settings.');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    store.saveSettings(formData);
-    setSavedSuccess(true);
-    setTimeout(() => setSavedSuccess(false), 3000);
+    if (saving) return;
+    setError(null);
+    setSaving(true);
+    try {
+      const updated = await api.updateAdminSettings(formData);
+      setFormData(updated);
+      setSavedSuccess(true);
+      setTimeout(() => setSavedSuccess(false), 3000);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save settings.');
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -29,7 +59,20 @@ export const AdminSettingsView: React.FC = () => {
       {savedSuccess && (
         <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 flex items-center space-x-3 text-sm animate-fadeIn">
           <CheckCircle2 className="w-5 h-5 text-emerald-600 flex-shrink-0" />
-          <span>Website content and contact information saved successfully!</span>
+          <span>Website content, bank details, and contact information saved to database!</span>
+        </div>
+      )}
+
+      {error && (
+        <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 flex items-center space-x-3 text-sm">
+          <AlertCircle className="w-5 h-5 text-rose-600 flex-shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {loading && (
+        <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-slate-600 text-xs font-medium">
+          Loading company settings from SQLite...
         </div>
       )}
 
@@ -220,13 +263,141 @@ export const AdminSettingsView: React.FC = () => {
           </div>
         </div>
 
+        {/* Bank Account & IBFT Instructions */}
+        <div className="bg-white rounded-2xl p-6 border border-slate-200/80 shadow-xs space-y-4">
+          <h3 className="font-volkhov font-bold text-base text-slate-900 border-b border-slate-100 pb-3 flex items-center space-x-2">
+            <Landmark className="w-4 h-4 text-slate-700" />
+            <span>Bank Account &amp; IBFT Payment Instructions (Used in Booking Emails)</span>
+          </h3>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                Bank Name
+              </label>
+              <input
+                type="text"
+                value={formData.bankDetails?.bankName || ''}
+                onChange={(e) =>
+                  setFormData({
+                    ...formData,
+                    bankDetails: {
+                      bankName: e.target.value,
+                      accountTitle: formData.bankDetails?.accountTitle || '',
+                      accountNumber: formData.bankDetails?.accountNumber || '',
+                      iban: formData.bankDetails?.iban || '',
+                      instructions: formData.bankDetails?.instructions || ''
+                    }
+                  })
+                }
+                placeholder="e.g. Meezan Bank Limited"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900/30"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                Account Title
+              </label>
+              <input
+                type="text"
+                value={formData.bankDetails?.accountTitle || ''}
+                onChange={(e) =>
+                  setFormData({
+                    ...formData,
+                    bankDetails: {
+                      bankName: formData.bankDetails?.bankName || '',
+                      accountTitle: e.target.value,
+                      accountNumber: formData.bankDetails?.accountNumber || '',
+                      iban: formData.bankDetails?.iban || '',
+                      instructions: formData.bankDetails?.instructions || ''
+                    }
+                  })
+                }
+                placeholder="e.g. Northbound by HBR"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900/30"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                Account Number
+              </label>
+              <input
+                type="text"
+                value={formData.bankDetails?.accountNumber || ''}
+                onChange={(e) =>
+                  setFormData({
+                    ...formData,
+                    bankDetails: {
+                      bankName: formData.bankDetails?.bankName || '',
+                      accountTitle: formData.bankDetails?.accountTitle || '',
+                      accountNumber: e.target.value,
+                      iban: formData.bankDetails?.iban || '',
+                      instructions: formData.bankDetails?.instructions || ''
+                    }
+                  })
+                }
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900/30"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                IBAN
+              </label>
+              <input
+                type="text"
+                value={formData.bankDetails?.iban || ''}
+                onChange={(e) =>
+                  setFormData({
+                    ...formData,
+                    bankDetails: {
+                      bankName: formData.bankDetails?.bankName || '',
+                      accountTitle: formData.bankDetails?.accountTitle || '',
+                      accountNumber: formData.bankDetails?.accountNumber || '',
+                      iban: e.target.value,
+                      instructions: formData.bankDetails?.instructions || ''
+                    }
+                  })
+                }
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900/30"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
+              IBFT Transfer Instructions
+            </label>
+            <textarea
+              rows={2}
+              value={formData.bankDetails?.instructions || ''}
+              onChange={(e) =>
+                setFormData({
+                  ...formData,
+                  bankDetails: {
+                    bankName: formData.bankDetails?.bankName || '',
+                    accountTitle: formData.bankDetails?.accountTitle || '',
+                    accountNumber: formData.bankDetails?.accountNumber || '',
+                    iban: formData.bankDetails?.iban || '',
+                    instructions: e.target.value
+                  }
+                })
+              }
+              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900/30"
+            />
+          </div>
+        </div>
+
         <div className="flex justify-end pt-2">
           <button
             type="submit"
-            className="inline-flex items-center space-x-2 bg-slate-900 hover:bg-slate-800 text-white font-semibold text-sm px-6 py-3 rounded-xl shadow-md transition-all active:scale-95"
+            disabled={saving || loading}
+            className="inline-flex items-center space-x-2 bg-slate-900 hover:bg-slate-800 text-white font-semibold text-sm px-6 py-3 rounded-xl shadow-md transition-all active:scale-95 disabled:opacity-50"
           >
             <Save className="w-4 h-4" />
-            <span>Save Settings</span>
+            <span>{saving ? 'Saving...' : 'Save Settings'}</span>
           </button>
         </div>
       </form>

@@ -70,31 +70,35 @@
 
 ---
 
-## Planned Endpoints — Next Phases
+## Live Endpoints — Phases 2–5 `[LIVE]`
 
-### Phase 2 (V2) — Trip Management, Manifest Export & Sheets Mirror `[PLANNED - V2]`
+### Phase 2 (V2) — Trip Management, Manifest Export & Sheets Mirror `[LIVE - V2]`
 - `GET /api/admin/trips` — List all trips (`Draft`, `Published`, `Completed`) with live `bookedSeats` & `spotsLeft`.
 - `POST /api/admin/trips` — Create a new expedition (including `customFields` questionnaire schema).
-- `PUT /api/admin/trips/:id` — Update trip details, pricing, capacity, status, or `customFields`.
+- `PUT /api/admin/trips/:id` — Update trip details, pricing, capacity, status, `whatsappGroupLink`, or `customFields`.
 - `PATCH /api/admin/trips/:id/status` — Quick Publish / Unpublish / Mark Completed toggle.
 - `DELETE /api/admin/trips/:id` — Delete trip (blocked with `409` if active bookings exist).
-- `GET /api/admin/trips/:id/manifest.csv` — 1-click Passenger Manifest CSV export (name, phone, email, seats, pickup point, CNIC, custom answers).
+- `GET /api/admin/trips/:id/manifest.csv` — 1-click Passenger Manifest CSV export (name, phone, email, seats, special requests, dynamic `customFields` columns).
 
-### Phase 3 (V3) — Payment Verification, Automated Emails & WhatsApp Handoff `[PLANNED - V3]`
-- `POST /api/bookings/:bookingReference/payment-proof` — Public endpoint for customer to upload IBFT receipt image (`<= 5MB`) and/or transaction reference ID (matched against booking reference + email/phone).
-- `GET /api/admin/uploads/receipts/:filename` — Admin-protected receipt image preview.
-- `POST /api/admin/bookings/:id/verify-payment` — 1-click **Verify Payment & Confirm** (`amountReceived`, `method`, `referenceNumber`, `note`) → sets `Paid` + `Confirmed`, appends audit log, triggers Confirmation Email with `whatsappGroupLink`.
-- `POST /api/admin/bookings/:id/resend-email` — Manually resend Pending or Confirmed email if needed.
-- `GET /api/admin/trips/:id/confirmed-phones` — Returns formatted WhatsApp-ready phone list for confirmed passengers.
+### Phase 3 (V3) — Payment Verification, Automated Emails & WhatsApp Handoff `[LIVE - V3]`
+- `POST /api/bookings/:bookingReference/payment-proof` — Public endpoint for customer to upload IBFT receipt image/PDF (`<= 5MB`, base64 JSON) and/or transaction reference ID.
+- `GET /api/admin/uploads/receipts/:filename` — Admin-protected receipt preview.
+- `POST /api/admin/bookings/:id/verify-payment` — 1-click **Verify Payment & Confirm** → sets `Paid` + `Confirmed`, records `payment_transactions` row if unpaid, appends audit log, triggers Confirmation Email with `whatsappGroupLink`.
+- `POST /api/admin/bookings/:id/resend-email` — Manually resend Pending or Confirmed email.
+- `GET /api/admin/trips/:id/confirmed-phones` — Returns formatted Pakistani (`+92...`) phone list for confirmed passengers.
 
-### Phase 4 (V4) — Permanent Traveler Database & Marketing `[PLANNED - V4]`
-- `POST /api/subscribers` — Public newsletter subscription endpoint wired to `Subscribe.tsx`, saved into `customers`.
-- `GET /api/admin/customers` — Filterable Traveler & Subscriber directory (`?source=`, `?tripId=`, `?optIn=`, `?search=`).
-- `GET /api/admin/customers/export.csv` — Export filtered WhatsApp Broadcast / marketing contact list.
-- `POST /api/admin/campaigns/trip-launch` — Send New Trip Launch announcement email to selected opted-in travelers.
+### Phase 4 (V4) — Permanent Traveler Database & Marketing `[LIVE - V4]`
+- `POST /api/subscribers` — Public newsletter subscription endpoint wired to `Subscribe.tsx`, saved into `customers` (`source = 'newsletter'`).
+- `GET /api/admin/customers` — Filterable Traveler & Subscriber directory (`?segment=`, `?destination=`, `?search=`).
+- `GET /api/admin/customers/broadcast.csv` — Export filtered WhatsApp Broadcast contact list CSV.
+- `POST /api/admin/campaigns/trip-launch` — Send New Trip Launch announcement email to opted-in travelers.
 
-### Phase 5 (V5) — Per-Trip Finance & Company Settings `[PLANNED - V5]`
-- `GET/POST/PUT/DELETE /api/admin/expenses` — Trip-linked and overhead expenses.
-- `GET/POST/DELETE /api/admin/refunds` — Customer refund registry.
-- `GET /api/admin/finance/trips/:id` — Isolated per-trip P&L statement.
-- `GET/PUT /api/admin/settings` — Editable company contact info, bank/IBFT instructions, and WhatsApp support number.
+### Phase 5 (V5) — Per-Trip Finance, P&L & Company Settings `[LIVE - V5]`
+- `GET /api/settings` — Public company contact info, introduction, and social links (used by `Footer.tsx`).
+- `GET /api/admin/settings` & `PUT /api/admin/settings` — Editable company contact info, social links, and IBFT/bank details (used in V3 emails).
+- `GET /api/admin/finance/overview` — Consolidated overview metrics, monthly breakdown, per-trip P&L array, transactions, expenses, and refunds.
+- `GET /api/admin/finance/trips/:id` — Isolated per-trip P&L statement, bookings, transactions, expenses, and refunds.
+- `PATCH /api/admin/finance/trips/:id/reconcile` — Toggle trip financial reconciliation status.
+- `GET / POST /api/admin/finance/transactions` & `DELETE /api/admin/finance/transactions/:id` — Customer payment ledger (blocks overpayment `400`).
+- `GET / POST / PUT / DELETE /api/admin/expenses` — Trip-linked and overhead expenses.
+- `GET / POST / DELETE /api/admin/refunds` — Customer refund registry (blocks refunds exceeding paid amount `400`).

@@ -75,7 +75,7 @@ This roadmap tracks completed work and lays out the exact step-wise plan for the
 
 ---
 
-## Phase 5 (Version 5) — Per-Trip Finance, P&L & Company Settings `[NEXT]`
+## Phase 5 (Version 5) — Per-Trip Finance, P&L & Company Settings `[COMPLETED ✅]`
 **Goal:** Migrate the remaining localStorage admin modules to SQLite so financial accounting and company settings are persisted server-side.
 
 ### Deliverables

@@ -30,6 +30,8 @@ export interface TripRow {
   custom_fields_json: string;
   whatsapp_group_link?: string | null;
   status: string;
+  is_financially_reconciled?: number | null;
+  reconciled_at?: string | null;
   created_at: string;
   updated_at: string;
   booked_seats?: number;
@@ -93,6 +95,11 @@ export function mapTripRow(row: TripRow): Trip {
     customFields: JSON.parse(row.custom_fields_json),
     whatsappGroupLink: row.whatsapp_group_link ?? undefined,
     status: row.status as Trip['status'],
+    isFinanciallyReconciled:
+      row.is_financially_reconciled !== undefined && row.is_financially_reconciled !== null
+        ? Boolean(row.is_financially_reconciled)
+        : undefined,
+    reconciledAt: row.reconciled_at ?? undefined,
     createdAt: row.created_at,
     updatedAt: row.updated_at
   };

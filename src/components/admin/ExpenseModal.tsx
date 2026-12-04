@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { X, CheckCircle2, AlertCircle, Receipt, Upload } from 'lucide-react';
-import { store, useTrips } from '../../data/store';
+import { api } from '../../services/api';
+import type { Trip } from '../../types/trip';
 import { Expense, ExpenseCategory, ExtendedPaymentMethod } from '../../types/finance';
 import { fileToOptimizedDataUrl } from '../../utils/imageUtils';
 
@@ -10,6 +11,7 @@ interface ExpenseModalProps {
   initialExpense?: Expense | null;
   defaultTripId?: string;
   lockTrip?: boolean;
+  trips?: Trip[];
   onSuccess?: () => void;
 }
 
@@ -30,10 +32,13 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
   initialExpense,
   defaultTripId,
   lockTrip = false,
+  trips: propTrips,
   onSuccess
 }) => {
-  const trips = useTrips();
+  const [fetchedTrips, setFetchedTrips] = useState<Trip[]>([]);
+  const trips = propTrips ?? fetchedTrips;
   const isEditing = !!initialExpense;
+  const [saving, setSaving] = useState(false);
 
   const [tripId, setTripId] = useState(initialExpense?.tripId || defaultTripId || '');
   const [category, setCategory] = useState<ExpenseCategory>(
@@ -60,7 +65,7 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
   const [error, setError] = useState('');
 
   // Sync state when modal opens or initialExpense/defaultTripId changes
-  React.useEffect(() => {
+  useEffect(() => {
     if (isOpen) {
       setTripId(initialExpense?.tripId || defaultTripId || '');
       setCategory(initialExpense?.category || 'Transport');
@@ -72,8 +77,11 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
       setVendorOrRecipient(initialExpense?.vendorOrRecipient || '');
       setReceiptAttachment(initialExpense?.receiptAttachment || '');
       setError('');
+      if (!propTrips) {
+        void api.getAdminTrips().then(setFetchedTrips).catch(() => {});
+      }
     }
-  }, [isOpen, initialExpense, defaultTripId]);
+  }, [isOpen, initialExpense, defaultTripId, propTrips]);
 
   if (!isOpen) return null;
 
@@ -93,8 +101,9 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
     setError('');
 
     if (amount <= 0) {
@@ -109,8 +118,7 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
 
     const linkedTrip = trips.find((t) => t.id === tripId);
 
-    const expensePayload: Expense = {
-      id: initialExpense?.id || `exp-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+    const payload: Partial<Expense> = {
       tripId: tripId || undefined,
       tripTitle: linkedTrip ? linkedTrip.title : undefined,
       category,
@@ -120,18 +128,22 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
       isPaid,
       description: description.trim(),
       vendorOrRecipient: vendorOrRecipient.trim() || undefined,
-      receiptAttachment: receiptAttachment || undefined,
-      recordedBy: initialExpense?.recordedBy || 'Admin',
-      createdAt: initialExpense?.createdAt || new Date().toISOString(),
-      updatedAt: new Date().toISOString()
+      receiptAttachment: receiptAttachment || undefined
     };
 
     try {
-      store.saveExpense(expensePayload);
+      setSaving(true);
+      if (isEditing && initialExpense) {
+        await api.updateExpense(initialExpense.id, payload);
+      } else {
+        await api.createExpense(payload);
+      }
       if (onSuccess) onSuccess();
       onClose();
-    } catch (err: any) {
-      setError(err?.message || 'Failed to save expense.');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Failed to save expense.');
+    } finally {
+      setSaving(false);
     }
   };
 

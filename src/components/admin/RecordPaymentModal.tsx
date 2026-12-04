@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { X, CheckCircle2, AlertCircle, CreditCard, User, Compass } from 'lucide-react';
-import { store, useBookings } from '../../data/store';
+import { api } from '../../services/api';
+import type { Booking } from '../../types/booking';
 import { ExtendedPaymentMethod } from '../../types/finance';
 
 interface RecordPaymentModalProps {
@@ -8,6 +9,7 @@ interface RecordPaymentModalProps {
   onClose: () => void;
   preselectedBookingId?: string;
   preselectedTripId?: string;
+  bookings?: Booking[];
   onSuccess?: () => void;
 }
 
@@ -16,9 +18,13 @@ export const RecordPaymentModal: React.FC<RecordPaymentModalProps> = ({
   onClose,
   preselectedBookingId,
   preselectedTripId,
+  bookings: propBookings,
   onSuccess
 }) => {
-  const allBookings = useBookings().filter((b) => b.bookingStatus !== 'Cancelled');
+  const [fetchedBookings, setFetchedBookings] = useState<Booking[]>([]);
+  const rawBookings = propBookings ?? fetchedBookings;
+  const allBookings = rawBookings.filter((b) => b.bookingStatus !== 'Cancelled');
+  const [saving, setSaving] = useState(false);
   
   // If preselectedTripId is provided, filter or prioritize that trip's bookings
   const bookings = preselectedTripId
@@ -38,8 +44,14 @@ export const RecordPaymentModal: React.FC<RecordPaymentModalProps> = ({
   const [error, setError] = useState('');
 
   // Sync state whenever modal opens or props change
-  React.useEffect(() => {
+  useEffect(() => {
     if (isOpen) {
+      if (!propBookings) {
+        void api
+          .getAdminBookings()
+          .then((res) => setFetchedBookings(res.bookings))
+          .catch(() => {});
+      }
       const active =
         (preselectedBookingId ? allBookings.find((b) => b.id === preselectedBookingId) : null) ||
         (preselectedTripId ? bookings[0] : allBookings[0]);
@@ -50,7 +62,7 @@ export const RecordPaymentModal: React.FC<RecordPaymentModalProps> = ({
       }
       setError('');
     }
-  }, [isOpen, preselectedBookingId, preselectedTripId]);
+  }, [isOpen, preselectedBookingId, preselectedTripId, propBookings, rawBookings.length]);
 
   if (!isOpen) return null;
 
@@ -79,8 +91,9 @@ export const RecordPaymentModal: React.FC<RecordPaymentModalProps> = ({
     setAmount(suggested);
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
     setError('');
 
     if (!selectedBooking) {
@@ -101,7 +114,8 @@ export const RecordPaymentModal: React.FC<RecordPaymentModalProps> = ({
     }
 
     try {
-      store.recordPayment({
+      setSaving(true);
+      await api.createPaymentTransaction({
         bookingId: selectedBooking.id,
         bookingReference: selectedBooking.bookingReference,
         customerName: selectedBooking.customerName,
@@ -117,8 +131,10 @@ export const RecordPaymentModal: React.FC<RecordPaymentModalProps> = ({
 
       if (onSuccess) onSuccess();
       onClose();
-    } catch (err: any) {
-      setError(err?.message || 'Failed to record payment.');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Failed to record payment.');
+    } finally {
+      setSaving(false);
     }
   };
 

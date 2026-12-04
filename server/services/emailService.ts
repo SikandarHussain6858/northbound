@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { Booking } from '../../src/types/booking.js';
 import type { Trip } from '../../src/types/trip.js';
+import { getCompanySettings } from '../routes/settings.js';
 
 export type EmailTemplate = 'booking_pending' | 'booking_confirmed';
 
@@ -13,26 +14,36 @@ function escapeHtml(text: string): string {
 }
 
 function buildEmailContent(
+  db: DatabaseSync,
   template: EmailTemplate,
   booking: Booking,
   trip?: Trip | null
 ): { subject: string; html: string } {
+  const settings = getCompanySettings(db);
   const name = escapeHtml(booking.customerName);
   const ref = escapeHtml(booking.bookingReference);
   const tripTitle = escapeHtml(booking.tripTitle);
   const amount = escapeHtml(booking.formattedAmount);
+  const companyName = escapeHtml(settings.companyName || 'Northbound by HBR');
 
   if (template === 'booking_pending') {
-    const bankName = process.env.BANK_NAME || 'Meezan Bank Limited';
-    const accountTitle = process.env.BANK_ACCOUNT_TITLE || 'Northbound by HBR';
-    const accountNumber = process.env.BANK_ACCOUNT_NUMBER || 'PK00MEZN0000000000000000';
+    const bankName = settings.bankDetails?.bankName || process.env.BANK_NAME || 'Meezan Bank Limited';
+    const accountTitle = settings.bankDetails?.accountTitle || process.env.BANK_ACCOUNT_TITLE || 'Northbound by HBR';
+    const accountNumber =
+      settings.bankDetails?.iban ||
+      settings.bankDetails?.accountNumber ||
+      process.env.BANK_ACCOUNT_NUMBER ||
+      'PK00MEZN0000000000000000';
+    const instructions =
+      settings.bankDetails?.instructions ||
+      `Please use ${booking.bookingReference} as your payment reference and upload your receipt on the confirmation screen.`;
 
     return {
       subject: `Reservation Received: ${booking.bookingReference} — ${booking.tripTitle}`,
       html: `
         <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; color: #0F162A;">
           <h2>Assalam-o-Alaikum ${name},</h2>
-          <p>Thank you for reserving your seat(s) with <strong>Northbound by HBR</strong> for <strong>${tripTitle}</strong>.</p>
+          <p>Thank you for reserving your seat(s) with <strong>${companyName}</strong> for <strong>${tripTitle}</strong>.</p>
           <p><strong>Booking Reference:</strong> ${ref}<br/>
           <strong>Seats:</strong> ${booking.numberOfParticipants}<br/>
           <strong>Total Amount:</strong> ${amount}<br/>
@@ -42,9 +53,9 @@ function buildEmailContent(
             <p style="margin: 4px 0;"><strong>Bank:</strong> ${escapeHtml(bankName)}</p>
             <p style="margin: 4px 0;"><strong>Account Title:</strong> ${escapeHtml(accountTitle)}</p>
             <p style="margin: 4px 0;"><strong>IBAN / Account:</strong> ${escapeHtml(accountNumber)}</p>
-            <p style="margin-bottom: 0; font-size: 13px; color: #475569;">Please use <strong>${ref}</strong> as your payment reference and upload your receipt on the confirmation screen.</p>
+            <p style="margin-bottom: 0; font-size: 13px; color: #475569;">${escapeHtml(instructions)}</p>
           </div>
-          <p style="font-size: 12px; color: #64748B;">Northbound by HBR — Curated Northern Pakistan Expeditions</p>
+          <p style="font-size: 12px; color: #64748B;">${companyName} — Curated Northern Pakistan Expeditions</p>
         </div>
       `
     };
@@ -85,7 +96,7 @@ export async function sendBookingEmail(
   booking: Booking,
   trip?: Trip | null
 ): Promise<{ status: string; provider: string; error?: string }> {
-  const { subject, html } = buildEmailContent(template, booking, trip);
+  const { subject, html } = buildEmailContent(db, template, booking, trip);
   const resendKey = process.env.RESEND_API_KEY?.trim();
   const fromEmail = process.env.EMAIL_FROM?.trim() || 'Northbound by HBR <bookings@northbound.pk>';
   const now = new Date().toISOString();

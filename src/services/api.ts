@@ -2,10 +2,24 @@ import { useState, useEffect, useCallback } from 'react';
 import type { Trip } from '../types/trip';
 import type { Booking, BookingStatus, CustomAnswer } from '../types/booking';
 import type { AdminUser, AuthSession } from '../types/auth';
+import { DEFAULT_COMPANY_SETTINGS, type CompanySettings } from '../types/settings';
+import type {
+  Expense,
+  FinanceOverviewStats,
+  PaymentTransaction,
+  Refund,
+  TripProfitLoss
+} from '../types/finance';
 
 export const SESSION_STORAGE_KEY = 'northbound_admin_session_v1';
 export const TRIPS_REFRESH_EVENT = 'northbound-trips-refresh';
+export const SETTINGS_REFRESH_EVENT = 'northbound-settings-refresh';
+export const FINANCE_REFRESH_EVENT = 'northbound-finance-refresh';
 export const AUTH_EXPIRED_EVENT = 'northbound-auth-expired';
+
+export function notifyFinanceRefresh(): void {
+  window.dispatchEvent(new Event(FINANCE_REFRESH_EVENT));
+}
 
 export class ApiError extends Error {
   status: number;
@@ -355,8 +369,169 @@ export const api = {
       },
       true
     );
+  },
+
+  async getPublicSettings(): Promise<CompanySettings> {
+    const data = await request<{ settings: CompanySettings }>('/settings');
+    return data.settings;
+  },
+
+  async getAdminSettings(): Promise<CompanySettings> {
+    const data = await request<{ settings: CompanySettings }>('/admin/settings', {}, true);
+    return data.settings;
+  },
+
+  async updateAdminSettings(payload: CompanySettings): Promise<CompanySettings> {
+    const data = await request<{ settings: CompanySettings }>(
+      '/admin/settings',
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload)
+      },
+      true
+    );
+    window.dispatchEvent(new Event(SETTINGS_REFRESH_EVENT));
+    return data.settings;
+  },
+
+  async getFinanceOverview(): Promise<{
+    overview: FinanceOverviewStats;
+    tripProfitLoss: TripProfitLoss[];
+    transactions: PaymentTransaction[];
+    expenses: Expense[];
+    refunds: Refund[];
+  }> {
+    return request('/admin/finance/overview', {}, true);
+  },
+
+  async getTripFinanceDetail(tripId: string): Promise<{
+    trip: Trip;
+    profitLoss: TripProfitLoss;
+    bookings: Booking[];
+    transactions: PaymentTransaction[];
+    expenses: Expense[];
+    refunds: Refund[];
+  }> {
+    return request(`/admin/finance/trips/${encodeURIComponent(tripId)}`, {}, true);
+  },
+
+  async toggleTripReconciliation(tripId: string): Promise<{ trip: Trip; isFinanciallyReconciled: boolean }> {
+    const data = await request<{ trip: Trip; isFinanciallyReconciled: boolean }>(
+      `/admin/finance/trips/${encodeURIComponent(tripId)}/reconcile`,
+      { method: 'PATCH' },
+      true
+    );
+    notifyFinanceRefresh();
+    return data;
+  },
+
+  async createPaymentTransaction(
+    payload: Omit<PaymentTransaction, 'id' | 'createdAt'>
+  ): Promise<{ transaction: PaymentTransaction; booking: Booking }> {
+    const data = await request<{ transaction: PaymentTransaction; booking: Booking }>(
+      '/admin/finance/transactions',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      },
+      true
+    );
+    notifyFinanceRefresh();
+    return data;
+  },
+
+  async deletePaymentTransaction(id: string): Promise<void> {
+    await request<{ deleted: boolean }>(
+      `/admin/finance/transactions/${encodeURIComponent(id)}`,
+      { method: 'DELETE' },
+      true
+    );
+    notifyFinanceRefresh();
+  },
+
+  async createExpense(payload: Partial<Expense>): Promise<Expense> {
+    const data = await request<{ expense: Expense }>(
+      '/admin/expenses',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      },
+      true
+    );
+    notifyFinanceRefresh();
+    return data.expense;
+  },
+
+  async updateExpense(id: string, payload: Partial<Expense>): Promise<Expense> {
+    const data = await request<{ expense: Expense }>(
+      `/admin/expenses/${encodeURIComponent(id)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload)
+      },
+      true
+    );
+    notifyFinanceRefresh();
+    return data.expense;
+  },
+
+  async deleteExpense(id: string): Promise<void> {
+    await request<{ deleted: boolean }>(
+      `/admin/expenses/${encodeURIComponent(id)}`,
+      { method: 'DELETE' },
+      true
+    );
+    notifyFinanceRefresh();
+  },
+
+  async createRefund(payload: Omit<Refund, 'id' | 'createdAt'>): Promise<{ refund: Refund; booking: Booking }> {
+    const data = await request<{ refund: Refund; booking: Booking }>(
+      '/admin/refunds',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      },
+      true
+    );
+    notifyFinanceRefresh();
+    return data;
+  },
+
+  async deleteRefund(id: string): Promise<void> {
+    await request<{ deleted: boolean }>(
+      `/admin/refunds/${encodeURIComponent(id)}`,
+      { method: 'DELETE' },
+      true
+    );
+    notifyFinanceRefresh();
   }
 };
+
+export function usePublicSettings(): CompanySettings {
+  const [settings, setSettings] = useState<CompanySettings>(DEFAULT_COMPANY_SETTINGS);
+
+  useEffect(() => {
+    let active = true;
+    const load = () => {
+      void api
+        .getPublicSettings()
+        .then((s) => {
+          if (active) setSettings(s);
+        })
+        .catch(() => {
+          // Keep defaults if offline
+        });
+    };
+    load();
+    window.addEventListener(SETTINGS_REFRESH_EVENT, load);
+    return () => {
+      active = false;
+      window.removeEventListener(SETTINGS_REFRESH_EVENT, load);
+    };
+  }, []);
+
+  return settings;
+}
 
 export function usePublicTrips() {
   const [trips, setTrips] = useState<Trip[]>([]);

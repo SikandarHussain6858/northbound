@@ -1,5 +1,7 @@
 import type { Trip } from '../src/types/trip.js';
 import type { Booking } from '../src/types/booking.js';
+import type { PaymentTransaction, Expense, Refund } from '../src/types/finance.js';
+import { DEFAULT_COMPANY_SETTINGS, type CompanySettings } from '../src/types/settings.js';
 
 export const SEED_TRIPS: Trip[] = [
   {
@@ -402,3 +404,192 @@ export const SEED_BOOKINGS: Booking[] = [
     ]
   }
 ];
+
+export const SEED_TRANSACTIONS: PaymentTransaction[] = [
+  {
+    id: 'tx-2026-001',
+    bookingId: 'bkg-101',
+    bookingReference: 'NB-2026-8812',
+    customerName: 'Zainab Ahmed',
+    tripId: 'hunza-autumn',
+    tripTitle: 'Autumn in Hunza & Khunjerab Pass',
+    amount: 178000,
+    paymentDate: '2026-11-11',
+    paymentMethod: 'Bank Transfer',
+    referenceNumber: 'TXN-99812-MZB',
+    notes: 'Full payment received via Meezan Bank IBFT',
+    recordedBy: 'Admin',
+    createdAt: '2026-11-11T09:15:00Z'
+  },
+  {
+    id: 'tx-2026-002',
+    bookingId: 'bkg-102',
+    bookingReference: 'NB-2026-8815',
+    customerName: 'Hamza Tariq',
+    tripId: 'skardu-winter',
+    tripTitle: 'Winter Wonderland Skardu & Cold Desert',
+    amount: 40000,
+    paymentDate: '2026-11-13',
+    paymentMethod: 'Bank Transfer',
+    referenceNumber: 'TXN-44210-HBL',
+    notes: 'Partial advance deposit received (Remaining: PKR 58,000)',
+    recordedBy: 'Admin',
+    createdAt: '2026-11-13T10:00:00Z'
+  },
+  {
+    id: 'tx-2026-003',
+    bookingId: 'bkg-103',
+    bookingReference: 'NB-2026-8818',
+    customerName: 'Ayesha Siddiqui',
+    tripId: 'fairy-meadows-trek',
+    tripTitle: 'Fairy Meadows & Nanga Parbat Basecamp Trek',
+    amount: 184000,
+    paymentDate: '2026-11-14',
+    paymentMethod: 'Cash',
+    referenceNumber: 'RCP-2026-042',
+    notes: 'Cash payment received at Islamabad head office',
+    recordedBy: 'Admin',
+    createdAt: '2026-11-14T15:00:00Z'
+  }
+];
+
+export const SEED_EXPENSES: Expense[] = [
+  {
+    id: 'exp-2026-001',
+    tripId: 'hunza-autumn',
+    tripTitle: 'Autumn in Hunza & Khunjerab Pass',
+    category: 'Transport',
+    amount: 48000,
+    date: '2026-11-05',
+    paymentMethod: 'Bank Transfer',
+    isPaid: true,
+    description: 'Executive Grand Cabin fuel & licensed mountain driver allowance',
+    vendorOrRecipient: 'Northern Wheels Coaster Logistics',
+    recordedBy: 'Admin',
+    createdAt: '2026-11-05T12:00:00Z',
+    updatedAt: '2026-11-05T12:00:00Z'
+  },
+  {
+    id: 'exp-2026-002',
+    tripId: 'hunza-autumn',
+    tripTitle: 'Autumn in Hunza & Khunjerab Pass',
+    category: 'Accommodation',
+    amount: 65000,
+    date: '2026-11-06',
+    paymentMethod: 'Bank Transfer',
+    isPaid: true,
+    description: 'Hotel twin-sharing rooms advance reservation in Karimabad & Passu',
+    vendorOrRecipient: 'Hunza Serena & Darbar Hotel',
+    recordedBy: 'Admin',
+    createdAt: '2026-11-06T14:30:00Z',
+    updatedAt: '2026-11-06T14:30:00Z'
+  },
+  {
+    id: 'exp-2026-003',
+    tripId: 'hunza-autumn',
+    tripTitle: 'Autumn in Hunza & Khunjerab Pass',
+    category: 'Tour Guide',
+    amount: 25000,
+    date: '2026-11-08',
+    paymentMethod: 'Cash',
+    isPaid: true,
+    description: 'Certified alpine guide stipend for 8-day expedition',
+    vendorOrRecipient: 'Karim Ullah (Certified Mountain Guide)',
+    recordedBy: 'Admin',
+    createdAt: '2026-11-08T11:00:00Z',
+    updatedAt: '2026-11-08T11:00:00Z'
+  },
+  {
+    id: 'exp-2026-004',
+    tripId: 'hunza-autumn',
+    tripTitle: 'Autumn in Hunza & Khunjerab Pass',
+    category: 'Tickets',
+    amount: 12000,
+    date: '2026-11-09',
+    paymentMethod: 'Cash',
+    isPaid: true,
+    description: 'Khunjerab National Park permits & Altit/Baltit Fort group entry passes',
+    vendorOrRecipient: 'GB Wildlife & Parks Dept',
+    recordedBy: 'Admin',
+    createdAt: '2026-11-09T16:00:00Z',
+    updatedAt: '2026-11-09T16:00:00Z'
+  },
+  {
+    id: 'exp-2026-005',
+    tripId: 'fairy-meadows-trek',
+    tripTitle: 'Fairy Meadows & Nanga Parbat Basecamp Trek',
+    category: 'Food',
+    amount: 22000,
+    date: '2026-11-13',
+    paymentMethod: 'Cash',
+    isPaid: true,
+    description: 'Trek trail lunches, dry fruits, energy bars & bonfire barbecue dinner',
+    vendorOrRecipient: 'Al-Madina Provisions Chilas',
+    recordedBy: 'Admin',
+    createdAt: '2026-11-13T10:00:00Z',
+    updatedAt: '2026-11-13T10:00:00Z'
+  },
+  {
+    id: 'exp-2026-006',
+    tripId: 'fairy-meadows-trek',
+    tripTitle: 'Fairy Meadows & Nanga Parbat Basecamp Trek',
+    category: 'Transport',
+    amount: 28000,
+    date: '2026-11-14',
+    paymentMethod: 'Cash',
+    isPaid: false,
+    description: 'Raikhot Bridge to Tattu Village 4x4 jeeps (Payment due on arrival)',
+    vendorOrRecipient: 'Raikhot 4x4 Jeep Drivers Union',
+    recordedBy: 'Admin',
+    createdAt: '2026-11-14T09:00:00Z',
+    updatedAt: '2026-11-14T09:00:00Z'
+  },
+  {
+    id: 'exp-2026-007',
+    category: 'Marketing',
+    amount: 15000,
+    date: '2026-11-01',
+    paymentMethod: 'Online / Card',
+    isPaid: true,
+    description: 'Instagram & Facebook sponsored ad campaign for autumn/winter departures',
+    vendorOrRecipient: 'Meta Business Ads',
+    recordedBy: 'Admin',
+    createdAt: '2026-11-01T08:00:00Z',
+    updatedAt: '2026-11-01T08:00:00Z'
+  },
+  {
+    id: 'exp-2026-008',
+    category: 'Miscellaneous',
+    amount: 6500,
+    date: '2026-11-02',
+    paymentMethod: 'Cash',
+    isPaid: true,
+    description: 'Medical kit replenishment (Diamox, oxygen canisters, trauma bandages)',
+    vendorOrRecipient: 'Shaheen Chemist Islamabad',
+    recordedBy: 'Admin',
+    createdAt: '2026-11-02T11:00:00Z',
+    updatedAt: '2026-11-02T11:00:00Z'
+  }
+];
+
+export const SEED_REFUNDS: Refund[] = [
+  {
+    id: 'rfd-2026-001',
+    bookingId: 'bkg-104',
+    bookingReference: 'NB-2026-8820',
+    customerName: 'Omer Mansoor',
+    tripId: 'kumrat-katora',
+    tripTitle: 'Kumrat Valley & Katora Glacial Lake Wilderness',
+    amount: 15000,
+    reason: 'Customer cancelled due to emergency; 15k refunded after 5k policy deduction',
+    date: '2026-11-09',
+    paymentMethod: 'Bank Transfer',
+    status: 'Completed',
+    transactionReference: 'RFD-IBFT-77218',
+    notes: 'Transferred to customer Meezan account',
+    recordedBy: 'Admin',
+    createdAt: '2026-11-09T14:00:00Z'
+  }
+];
+
+export const SEED_COMPANY_SETTINGS: CompanySettings = DEFAULT_COMPANY_SETTINGS;

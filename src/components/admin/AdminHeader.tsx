@@ -7,9 +7,26 @@ interface AdminHeaderProps {
   activeRoute: string;
 }
 
-export const AdminHeader: React.FC<AdminHeaderProps> = ({ onMenuToggle }) => {
-  const getPageTitle = () => 'Bookings Inbox';
-  const getBreadcrumb = () => 'Bookings';
+export const AdminHeader: React.FC<AdminHeaderProps> = ({ onMenuToggle, activeRoute }) => {
+  const getPageMeta = (): { title: string; breadcrumb: string } => {
+    if (activeRoute.startsWith('#/admin/trips')) {
+      return { title: 'Trips & Expeditions', breadcrumb: 'Trips' };
+    }
+    if (activeRoute.startsWith('#/admin/audience')) {
+      return { title: 'Audience & Marketing', breadcrumb: 'Audience' };
+    }
+    if (activeRoute.startsWith('#/admin/finance')) {
+      return { title: 'Finance & P&L', breadcrumb: 'Finance' };
+    }
+    if (activeRoute.startsWith('#/admin/settings')) {
+      return { title: 'Company Settings', breadcrumb: 'Settings' };
+    }
+    return { title: 'Bookings Inbox', breadcrumb: 'Bookings' };
+  };
+
+  const { title: pageTitle, breadcrumb } = getPageMeta();
+  const getPageTitle = () => pageTitle;
+  const getBreadcrumb = () => breadcrumb;
 
   const formattedDate = new Date().toLocaleDateString('en-US', {
     weekday: 'short',

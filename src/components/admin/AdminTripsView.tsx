@@ -13,14 +13,14 @@ import {
   Link2,
   Download
 } from 'lucide-react';
-import { useTripProfitLoss } from '../../data/store';
 import { api, ApiError } from '../../services/api';
 import { Trip, TripStatus } from '../../types/trip';
+import type { TripProfitLoss } from '../../types/finance';
 import { TripFormModal } from './TripFormModal';
 
 export const AdminTripsView: React.FC = () => {
   const [trips, setTrips] = useState<Trip[]>([]);
-  const tripProfitLossList = useTripProfitLoss();
+  const [tripProfitLossList, setTripProfitLossList] = useState<TripProfitLoss[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<'All' | TripStatus>('All');
 
@@ -34,8 +34,14 @@ export const AdminTripsView: React.FC = () => {
 
   const loadTrips = useCallback(async () => {
     try {
-      const data = await api.getAdminTrips();
+      const [data, finance] = await Promise.all([
+        api.getAdminTrips(),
+        api.getFinanceOverview().catch(() => null)
+      ]);
       setTrips(data);
+      if (finance?.tripProfitLoss) {
+        setTripProfitLossList(finance.tripProfitLoss);
+      }
     } catch (err) {
       showNotice(err instanceof Error ? err.message : 'Failed to load expeditions.');
     }

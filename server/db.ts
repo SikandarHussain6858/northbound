@@ -2,7 +2,14 @@ import { DatabaseSync } from 'node:sqlite';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { SEED_TRIPS, SEED_BOOKINGS } from './seedData.js';
+import {
+  SEED_TRIPS,
+  SEED_BOOKINGS,
+  SEED_TRANSACTIONS,
+  SEED_EXPENSES,
+  SEED_REFUNDS,
+  SEED_COMPANY_SETTINGS
+} from './seedData.js';
 
 export function hashPassword(password: string): string {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -143,14 +150,90 @@ export function initDatabase(dbPath?: string): DatabaseSync {
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS payment_transactions (
+      id TEXT PRIMARY KEY,
+      booking_id TEXT NOT NULL REFERENCES bookings(id) ON DELETE CASCADE,
+      booking_reference TEXT NOT NULL,
+      customer_name TEXT NOT NULL,
+      trip_id TEXT NOT NULL,
+      trip_title TEXT NOT NULL,
+      amount INTEGER NOT NULL,
+      payment_date TEXT NOT NULL,
+      payment_method TEXT NOT NULL,
+      reference_number TEXT,
+      notes TEXT,
+      recorded_by TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS expenses (
+      id TEXT PRIMARY KEY,
+      trip_id TEXT,
+      trip_title TEXT,
+      category TEXT NOT NULL,
+      amount INTEGER NOT NULL,
+      date TEXT NOT NULL,
+      payment_method TEXT NOT NULL,
+      is_paid INTEGER NOT NULL DEFAULT 1,
+      description TEXT NOT NULL,
+      vendor_or_recipient TEXT,
+      receipt_attachment TEXT,
+      recorded_by TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS refunds (
+      id TEXT PRIMARY KEY,
+      booking_id TEXT NOT NULL REFERENCES bookings(id) ON DELETE CASCADE,
+      booking_reference TEXT NOT NULL,
+      customer_name TEXT NOT NULL,
+      trip_id TEXT NOT NULL,
+      trip_title TEXT NOT NULL,
+      amount INTEGER NOT NULL,
+      reason TEXT NOT NULL,
+      date TEXT NOT NULL,
+      payment_method TEXT NOT NULL,
+      status TEXT NOT NULL,
+      transaction_reference TEXT,
+      notes TEXT,
+      recorded_by TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS company_settings (
+      id TEXT PRIMARY KEY,
+      company_name TEXT NOT NULL,
+      tagline TEXT NOT NULL,
+      introduction TEXT NOT NULL,
+      contact_email TEXT NOT NULL,
+      support_phone TEXT NOT NULL,
+      whatsapp_number TEXT NOT NULL,
+      office_address TEXT NOT NULL,
+      social_links_json TEXT NOT NULL,
+      bank_details_json TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_tx_booking_id ON payment_transactions(booking_id);
+    CREATE INDEX IF NOT EXISTS idx_tx_trip_id ON payment_transactions(trip_id);
+    CREATE INDEX IF NOT EXISTS idx_expenses_trip_id ON expenses(trip_id);
+    CREATE INDEX IF NOT EXISTS idx_refunds_trip_id ON refunds(trip_id);
   `);
 
-  // Idempotent Phase 3 column migrations
+  // Idempotent Phase 3 & Phase 5 column migrations
   const tripCols = (db.prepare('PRAGMA table_info(trips)').all() as Array<{ name: string }>).map(
     (c) => c.name
   );
   if (!tripCols.includes('whatsapp_group_link')) {
     db.exec('ALTER TABLE trips ADD COLUMN whatsapp_group_link TEXT');
+  }
+  if (!tripCols.includes('is_financially_reconciled')) {
+    db.exec('ALTER TABLE trips ADD COLUMN is_financially_reconciled INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!tripCols.includes('reconciled_at')) {
+    db.exec('ALTER TABLE trips ADD COLUMN reconciled_at TEXT');
   }
 
   const bookingCols = (db.prepare('PRAGMA table_info(bookings)').all() as Array<{ name: string }>).map(
@@ -333,5 +416,126 @@ function seedDatabase(db: DatabaseSync): void {
       INSERT INTO admin_users (id, email, password_hash, name, role)
       VALUES (?, ?, ?, ?, 'admin')
     `).run('adm-01', adminEmail, hashPassword(adminPassword), adminName);
+  }
+
+  const settingsCountRow = db.prepare('SELECT COUNT(*) AS count FROM company_settings').get() as { count: number };
+  if (settingsCountRow.count === 0) {
+    db.prepare(
+      `
+      INSERT INTO company_settings (
+        id, company_name, tagline, introduction, contact_email, support_phone,
+        whatsapp_number, office_address, social_links_json, bank_details_json, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `
+    ).run(
+      'default',
+      SEED_COMPANY_SETTINGS.companyName,
+      SEED_COMPANY_SETTINGS.tagline,
+      SEED_COMPANY_SETTINGS.introduction,
+      SEED_COMPANY_SETTINGS.contactEmail,
+      SEED_COMPANY_SETTINGS.supportPhone,
+      SEED_COMPANY_SETTINGS.whatsappNumber,
+      SEED_COMPANY_SETTINGS.officeAddress,
+      JSON.stringify(SEED_COMPANY_SETTINGS.socialLinks),
+      JSON.stringify(SEED_COMPANY_SETTINGS.bankDetails ?? {}),
+      new Date().toISOString()
+    );
+  }
+
+  const txCountRow = db.prepare('SELECT COUNT(*) AS count FROM payment_transactions').get() as { count: number };
+  if (txCountRow.count === 0) {
+    const hasBooking = db.prepare('SELECT 1 FROM bookings WHERE id = ?');
+    const insertTx = db.prepare(
+      `
+      INSERT OR IGNORE INTO payment_transactions (
+        id, booking_id, booking_reference, customer_name, trip_id, trip_title,
+        amount, payment_date, payment_method, reference_number, notes, recorded_by, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `
+    );
+    for (const tx of SEED_TRANSACTIONS) {
+      if (hasBooking.get(tx.bookingId)) {
+        insertTx.run(
+          tx.id,
+          tx.bookingId,
+          tx.bookingReference,
+          tx.customerName,
+          tx.tripId,
+          tx.tripTitle,
+          tx.amount,
+          tx.paymentDate,
+          tx.paymentMethod,
+          tx.referenceNumber ?? null,
+          tx.notes ?? null,
+          tx.recordedBy,
+          tx.createdAt
+        );
+      }
+    }
+  }
+
+  const expCountRow = db.prepare('SELECT COUNT(*) AS count FROM expenses').get() as { count: number };
+  if (expCountRow.count === 0) {
+    const insertExp = db.prepare(
+      `
+      INSERT OR IGNORE INTO expenses (
+        id, trip_id, trip_title, category, amount, date, payment_method, is_paid,
+        description, vendor_or_recipient, receipt_attachment, recorded_by, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `
+    );
+    for (const exp of SEED_EXPENSES) {
+      insertExp.run(
+        exp.id,
+        exp.tripId ?? null,
+        exp.tripTitle ?? null,
+        exp.category,
+        exp.amount,
+        exp.date,
+        exp.paymentMethod,
+        exp.isPaid ? 1 : 0,
+        exp.description,
+        exp.vendorOrRecipient ?? null,
+        exp.receiptAttachment ?? null,
+        exp.recordedBy,
+        exp.createdAt,
+        exp.updatedAt
+      );
+    }
+  }
+
+  const rfdCountRow = db.prepare('SELECT COUNT(*) AS count FROM refunds').get() as { count: number };
+  if (rfdCountRow.count === 0) {
+    const hasBooking = db.prepare('SELECT 1 FROM bookings WHERE id = ?');
+    const insertRfd = db.prepare(
+      `
+      INSERT OR IGNORE INTO refunds (
+        id, booking_id, booking_reference, customer_name, trip_id, trip_title,
+        amount, reason, date, payment_method, status, transaction_reference,
+        notes, recorded_by, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `
+    );
+    for (const rfd of SEED_REFUNDS) {
+      if (hasBooking.get(rfd.bookingId)) {
+        insertRfd.run(
+          rfd.id,
+          rfd.bookingId,
+          rfd.bookingReference,
+          rfd.customerName,
+          rfd.tripId,
+          rfd.tripTitle,
+          rfd.amount,
+          rfd.reason,
+          rfd.date,
+          rfd.paymentMethod,
+          rfd.status,
+          rfd.transactionReference ?? null,
+          rfd.notes ?? null,
+          rfd.recordedBy,
+          rfd.createdAt
+        );
+      }
+    }
   }
 }

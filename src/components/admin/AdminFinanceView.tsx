@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   Wallet,
   TrendingUp,
@@ -18,17 +18,16 @@ import {
   Compass,
   Layers
 } from 'lucide-react';
-import {
-  store,
-  useTrips,
-  useFinanceOverview,
-  useTransactions,
-  useExpenses,
-  useRefunds,
-  useTripProfitLoss,
-  useBookings
-} from '../../data/store';
-import { Expense } from '../../types/finance';
+import { api, FINANCE_REFRESH_EVENT } from '../../services/api';
+import type { Trip } from '../../types/trip';
+import type { Booking } from '../../types/booking';
+import type {
+  Expense,
+  FinanceOverviewStats,
+  PaymentTransaction,
+  Refund,
+  TripProfitLoss
+} from '../../types/finance';
 import { RecordPaymentModal } from './RecordPaymentModal';
 import { ExpenseModal } from './ExpenseModal';
 import { RecordRefundModal } from './RecordRefundModal';
@@ -48,17 +47,29 @@ interface AdminFinanceViewProps {
   initialTab?: FinanceTab;
 }
 
+const EMPTY_OVERVIEW: FinanceOverviewStats = {
+  totalPaymentsCollected: 0,
+  totalExpensesRecorded: 0,
+  paidExpenses: 0,
+  unpaidExpenses: 0,
+  outstandingCustomerPayments: 0,
+  totalRefunds: 0,
+  netCashDifference: 0,
+  estimatedTotalProfit: 0,
+  monthlyBreakdown: []
+};
+
 export const AdminFinanceView: React.FC<AdminFinanceViewProps> = ({ initialTab = 'overview' }) => {
   const [activeTab, setActiveTab] = useState<FinanceTab>(initialTab);
   const [financeMode, setFinanceMode] = useState<FinanceMode>('trip');
 
-  const trips = useTrips();
-  const overview = useFinanceOverview();
-  const transactions = useTransactions();
-  const expenses = useExpenses();
-  const refunds = useRefunds();
-  const tripPL = useTripProfitLoss();
-  const bookings = useBookings();
+  const [trips, setTrips] = useState<Trip[]>([]);
+  const [bookings, setBookings] = useState<Booking[]>([]);
+  const [overview, setOverview] = useState<FinanceOverviewStats>(EMPTY_OVERVIEW);
+  const [transactions, setTransactions] = useState<PaymentTransaction[]>([]);
+  const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [refunds, setRefunds] = useState<Refund[]>([]);
+  const [tripPL, setTripPL] = useState<TripProfitLoss[]>([]);
 
   // Selected Trip for Trip-Centric Finance
   const [selectedTripId, setSelectedTripId] = useState<string>(() => {
@@ -67,8 +78,40 @@ export const AdminFinanceView: React.FC<AdminFinanceViewProps> = ({ initialTab =
       const tid = searchParams.get('tripId');
       if (tid) return tid;
     }
-    return trips[0]?.id || 'hunza-autumn';
+    return 'hunza-autumn';
   });
+
+  const loadFinanceData = useCallback(async () => {
+    try {
+      const [fin, tripsList, bookingsRes] = await Promise.all([
+        api.getFinanceOverview(),
+        api.getAdminTrips(),
+        api.getAdminBookings()
+      ]);
+      setOverview(fin.overview);
+      setTripPL(fin.tripProfitLoss);
+      setTransactions(fin.transactions);
+      setExpenses(fin.expenses);
+      setRefunds(fin.refunds);
+      setTrips(tripsList);
+      setBookings(bookingsRes.bookings);
+      setSelectedTripId((prev) => {
+        if (prev && tripsList.some((t) => t.id === prev)) return prev;
+        return tripsList[0]?.id || prev;
+      });
+    } catch {
+      // Handled via auth/error events
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadFinanceData();
+    const handler = () => {
+      void loadFinanceData();
+    };
+    window.addEventListener(FINANCE_REFRESH_EVENT, handler);
+    return () => window.removeEventListener(FINANCE_REFRESH_EVENT, handler);
+  }, [loadFinanceData]);
 
   // Sync selected trip and mode with URL hash
   useEffect(() => {
@@ -147,15 +190,15 @@ export const AdminFinanceView: React.FC<AdminFinanceViewProps> = ({ initialTab =
     return pl.status === plStatusFilter;
   });
 
-  const handleDeleteExpense = (id: string) => {
+  const handleDeleteExpense = async (id: string) => {
     if (window.confirm('Are you sure you want to delete this expense record?')) {
-      store.deleteExpense(id);
+      await api.deleteExpense(id);
     }
   };
 
-  const handleDeleteRefund = (id: string) => {
+  const handleDeleteRefund = async (id: string) => {
     if (window.confirm('Are you sure you want to delete this refund entry?')) {
-      store.deleteRefund(id);
+      await api.deleteRefund(id);
     }
   };
 
@@ -679,7 +722,7 @@ export const AdminFinanceView: React.FC<AdminFinanceViewProps> = ({ initialTab =
                           <button
                             onClick={() => {
                               if (window.confirm('Delete this transaction from ledger?')) {
-                                store.deleteTransaction(tx.id);
+                                void api.deletePaymentTransaction(tx.id);
                               }
                             }}
                             className="text-slate-400 hover:text-rose-600 p-1"
@@ -1241,11 +1284,13 @@ export const AdminFinanceView: React.FC<AdminFinanceViewProps> = ({ initialTab =
       {/* MODALS */}
       <RecordPaymentModal
         isOpen={isPaymentModalOpen}
+        bookings={bookings}
         onClose={() => setIsPaymentModalOpen(false)}
       />
 
       <ExpenseModal
         isOpen={isExpenseModalOpen}
+        trips={trips}
         initialExpense={editingExpense}
         onClose={() => {
           setIsExpenseModalOpen(false);
@@ -1255,6 +1300,7 @@ export const AdminFinanceView: React.FC<AdminFinanceViewProps> = ({ initialTab =
 
       <RecordRefundModal
         isOpen={isRefundModalOpen}
+        bookings={bookings}
         onClose={() => setIsRefundModalOpen(false)}
       />
 

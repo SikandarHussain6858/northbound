@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { X, CheckCircle2, AlertCircle, RotateCcw, User, Compass } from 'lucide-react';
-import { store, useBookings } from '../../data/store';
+import { api } from '../../services/api';
+import type { Booking } from '../../types/booking';
 import { ExtendedPaymentMethod, RefundStatus } from '../../types/finance';
 
 interface RecordRefundModalProps {
@@ -8,6 +9,7 @@ interface RecordRefundModalProps {
   onClose: () => void;
   preselectedBookingId?: string;
   preselectedTripId?: string;
+  bookings?: Booking[];
   onSuccess?: () => void;
 }
 
@@ -16,9 +18,12 @@ export const RecordRefundModal: React.FC<RecordRefundModalProps> = ({
   onClose,
   preselectedBookingId,
   preselectedTripId,
+  bookings: propBookings,
   onSuccess
 }) => {
-  const allBookings = useBookings();
+  const [fetchedBookings, setFetchedBookings] = useState<Booking[]>([]);
+  const allBookings = propBookings ?? fetchedBookings;
+  const [saving, setSaving] = useState(false);
   // Filter bookings that have actually received payments
   const eligibleBookings = allBookings
     .filter((b) => (b.payment.amountReceived || 0) > 0)
@@ -38,8 +43,14 @@ export const RecordRefundModal: React.FC<RecordRefundModalProps> = ({
   const [notes, setNotes] = useState('');
   const [error, setError] = useState('');
 
-  React.useEffect(() => {
+  useEffect(() => {
     if (isOpen) {
+      if (!propBookings) {
+        void api
+          .getAdminBookings()
+          .then((res) => setFetchedBookings(res.bookings))
+          .catch(() => {});
+      }
       const active =
         (preselectedBookingId ? eligibleBookings.find((b) => b.id === preselectedBookingId) : null) ||
         (eligibleBookings.length > 0 ? eligibleBookings[0] : null);
@@ -48,7 +59,7 @@ export const RecordRefundModal: React.FC<RecordRefundModalProps> = ({
       }
       setError('');
     }
-  }, [isOpen, preselectedBookingId, preselectedTripId]);
+  }, [isOpen, preselectedBookingId, preselectedTripId, propBookings, allBookings.length]);
 
   if (!isOpen) return null;
 
@@ -59,8 +70,9 @@ export const RecordRefundModal: React.FC<RecordRefundModalProps> = ({
     setAmount(maxRefundable);
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
     setError('');
 
     if (!selectedBooking) {
@@ -86,7 +98,8 @@ export const RecordRefundModal: React.FC<RecordRefundModalProps> = ({
     }
 
     try {
-      store.recordRefund({
+      setSaving(true);
+      await api.createRefund({
         bookingId: selectedBooking.id,
         bookingReference: selectedBooking.bookingReference,
         customerName: selectedBooking.customerName,
@@ -104,8 +117,10 @@ export const RecordRefundModal: React.FC<RecordRefundModalProps> = ({
 
       if (onSuccess) onSuccess();
       onClose();
-    } catch (err: any) {
-      setError(err?.message || 'Failed to process refund.');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Failed to process refund.');
+    } finally {
+      setSaving(false);
     }
   };
 

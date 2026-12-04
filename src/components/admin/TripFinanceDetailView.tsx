@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   Wallet,
   Receipt,
@@ -24,16 +24,15 @@ import {
   Edit2,
   Trash2
 } from 'lucide-react';
-import {
-  store,
-  useTrips,
-  useBookings,
-  useExpenses,
-  useRefunds,
-  useTransactions,
-  useTripProfitLoss
-} from '../../data/store';
-import { Expense } from '../../types/finance';
+import { api, FINANCE_REFRESH_EVENT } from '../../services/api';
+import type { Trip } from '../../types/trip';
+import type { Booking } from '../../types/booking';
+import type {
+  Expense,
+  PaymentTransaction,
+  Refund,
+  TripProfitLoss
+} from '../../types/finance';
 import { RecordPaymentModal } from './RecordPaymentModal';
 import { ExpenseModal } from './ExpenseModal';
 import { RecordRefundModal } from './RecordRefundModal';
@@ -51,16 +50,14 @@ export const TripFinanceDetailView: React.FC<TripFinanceDetailViewProps> = ({
   onBackToOverview
 }) => {
   const [activeTab, setActiveTab] = useState<TripFinanceTab>('passengers');
-
-  const trips = useTrips();
-  const trip = trips.find((t) => t.id === tripId) || trips[0];
-
-  const allBookings = useBookings();
-  const allExpenses = useExpenses();
-  const allRefunds = useRefunds();
-  const allTransactions = useTransactions();
-  const allTripPL = useTripProfitLoss(trip?.id);
-  const pl = allTripPL.find((p) => p.tripId === trip?.id) || allTripPL[0];
+  const [trip, setTrip] = useState<Trip | null>(null);
+  const [trips, setTrips] = useState<Trip[]>([]);
+  const [tripBookings, setTripBookings] = useState<Booking[]>([]);
+  const [tripExpenses, setTripExpenses] = useState<Expense[]>([]);
+  const [tripRefunds, setTripRefunds] = useState<Refund[]>([]);
+  const [tripTransactions, setTripTransactions] = useState<PaymentTransaction[]>([]);
+  const [pl, setPl] = useState<TripProfitLoss | undefined>(undefined);
+  const [loading, setLoading] = useState(true);
 
   // Modals
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
@@ -73,6 +70,44 @@ export const TripFinanceDetailView: React.FC<TripFinanceDetailViewProps> = ({
   // Filters
   const [passengerFilter, setPassengerFilter] = useState<'ALL' | 'Paid' | 'Partial' | 'Unpaid'>('ALL');
   const [expenseCategoryFilter, setExpenseCategoryFilter] = useState('ALL');
+
+  const loadDetail = useCallback(async () => {
+    try {
+      setLoading(true);
+      const [detail, allTrips] = await Promise.all([
+        api.getTripFinanceDetail(tripId),
+        api.getAdminTrips().catch(() => [])
+      ]);
+      setTrip(detail.trip);
+      setPl(detail.profitLoss);
+      setTripBookings(detail.bookings);
+      setTripTransactions(detail.transactions);
+      setTripExpenses(detail.expenses);
+      setTripRefunds(detail.refunds);
+      setTrips(allTrips.length > 0 ? allTrips : [detail.trip]);
+    } catch {
+      setTrip(null);
+    } finally {
+      setLoading(false);
+    }
+  }, [tripId]);
+
+  useEffect(() => {
+    void loadDetail();
+    const handler = () => {
+      void loadDetail();
+    };
+    window.addEventListener(FINANCE_REFRESH_EVENT, handler);
+    return () => window.removeEventListener(FINANCE_REFRESH_EVENT, handler);
+  }, [loadDetail]);
+
+  if (loading && !trip) {
+    return (
+      <div className="p-8 text-center text-slate-500 bg-white rounded-2xl border border-slate-200 text-xs font-medium">
+        Loading expedition finance ledger...
+      </div>
+    );
+  }
 
   if (!trip) {
     return (
@@ -87,14 +122,6 @@ export const TripFinanceDetailView: React.FC<TripFinanceDetailViewProps> = ({
       </div>
     );
   }
-
-  // Filtered data for this specific trip
-  const tripBookings = allBookings.filter((b) => b.tripId === trip.id);
-  const tripExpenses = allExpenses.filter((e) => e.tripId === trip.id);
-  const tripRefunds = allRefunds.filter((r) => r.tripId === trip.id);
-
-  const bookingIds = new Set(tripBookings.map((b) => b.id));
-  const tripTransactions = allTransactions.filter((t) => bookingIds.has(t.bookingId));
 
   // Passenger filtered list
   const filteredBookings = tripBookings.filter((b) => {
@@ -140,25 +167,24 @@ export const TripFinanceDetailView: React.FC<TripFinanceDetailViewProps> = ({
     trip.pricePerPerson > 0 ? Math.ceil(totalExpenses / trip.pricePerPerson) : 0;
   const seatsOverBreakEven = trip.bookedSeats - breakEvenSeats;
 
-  const handleToggleReconciliation = () => {
-    const nextState = store.toggleTripReconciliation(trip.id);
+  const handleToggleReconciliation = async () => {
+    const res = await api.toggleTripReconciliation(trip.id);
     alert(
-      nextState
+      res.isFinanciallyReconciled
         ? `Trip "${trip.title}" has been marked as Financially Reconciled and closed.`
         : `Trip "${trip.title}" financial books have been reopened.`
     );
   };
 
-  const handleToggleExpensePaid = (expense: Expense) => {
-    store.saveExpense({
-      ...expense,
+  const handleToggleExpensePaid = async (expense: Expense) => {
+    await api.updateExpense(expense.id, {
       isPaid: !expense.isPaid
     });
   };
 
-  const handleDeleteExpense = (id: string) => {
+  const handleDeleteExpense = async (id: string) => {
     if (window.confirm('Delete this expense record from this trip?')) {
-      store.deleteExpense(id);
+      await api.deleteExpense(id);
     }
   };
 
@@ -288,15 +314,16 @@ export const TripFinanceDetailView: React.FC<TripFinanceDetailViewProps> = ({
             </button>
 
             <button
-              onClick={() =>
+              onClick={() => {
+                if (!pl) return;
                 exportSingleTripFinancialStatementToCSV(
                   trip,
                   pl,
                   tripBookings,
                   tripExpenses,
                   tripRefunds
-                )
-              }
+                );
+              }}
               className="inline-flex items-center space-x-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition-colors"
               title="Download full trip statement"
             >
@@ -952,15 +979,16 @@ export const TripFinanceDetailView: React.FC<TripFinanceDetailViewProps> = ({
                 </button>
 
                 <button
-                  onClick={() =>
+                  onClick={() => {
+                    if (!pl) return;
                     exportSingleTripFinancialStatementToCSV(
                       trip,
                       pl,
                       tripBookings,
                       tripExpenses,
                       tripRefunds
-                    )
-                  }
+                    );
+                  }}
                   className="inline-flex items-center space-x-1.5 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-semibold transition-all shadow-xs"
                 >
                   <FileSpreadsheet className="w-3.5 h-3.5" />
@@ -1108,6 +1136,7 @@ export const TripFinanceDetailView: React.FC<TripFinanceDetailViewProps> = ({
         isOpen={isPaymentModalOpen}
         preselectedTripId={trip.id}
         preselectedBookingId={selectedBookingForPayment}
+        bookings={tripBookings}
         onClose={() => {
           setIsPaymentModalOpen(false);
           setSelectedBookingForPayment(undefined);
@@ -1118,6 +1147,7 @@ export const TripFinanceDetailView: React.FC<TripFinanceDetailViewProps> = ({
         isOpen={isExpenseModalOpen}
         defaultTripId={trip.id}
         lockTrip={true}
+        trips={trips}
         initialExpense={editingExpense}
         onClose={() => {
           setIsExpenseModalOpen(false);
@@ -1128,6 +1158,7 @@ export const TripFinanceDetailView: React.FC<TripFinanceDetailViewProps> = ({
       <RecordRefundModal
         isOpen={isRefundModalOpen}
         preselectedTripId={trip.id}
+        bookings={tripBookings}
         onClose={() => setIsRefundModalOpen(false)}
       />
 

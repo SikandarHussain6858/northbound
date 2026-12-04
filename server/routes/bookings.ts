@@ -509,6 +509,35 @@ export function createAdminBookingsRouter(db: DatabaseSync): Router {
     `
     ).run(JSON.stringify(payment), now, actor, existing.id);
 
+    const recordedRow = db
+      .prepare('SELECT COALESCE(SUM(amount), 0) AS total FROM payment_transactions WHERE booking_id = ?')
+      .get(existing.id) as { total: number };
+    const remainingToRecord = existing.total_booking_amount - Number(recordedRow.total);
+    if (remainingToRecord > 0) {
+      db.prepare(
+        `
+        INSERT INTO payment_transactions (
+          id, booking_id, booking_reference, customer_name, trip_id, trip_title,
+          amount, payment_date, payment_method, reference_number, notes, recorded_by, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `
+      ).run(
+        `tx-${Date.now()}-${crypto.randomUUID().slice(0, 6)}`,
+        existing.id,
+        existing.booking_reference,
+        existing.customer_name,
+        existing.trip_id,
+        existing.trip_title,
+        remainingToRecord,
+        now.split('T')[0],
+        'Bank Transfer',
+        existing.payment_reference ?? null,
+        'Recorded automatically via 1-click Payment Verification',
+        actor,
+        now
+      );
+    }
+
     db.prepare(
       `
       INSERT INTO booking_audit_logs (booking_id, timestamp, action, actor, note)

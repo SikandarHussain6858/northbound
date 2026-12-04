@@ -3,6 +3,8 @@ import {
   CalendarCheck,
   Compass,
   Users,
+  Wallet,
+  Settings,
   ExternalLink,
   LogOut,
   X,
@@ -45,6 +47,18 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
       label: 'Audience & Marketing',
       path: '#/admin/audience',
       icon: Users
+    },
+    {
+      id: 'finance',
+      label: 'Finance & P&L',
+      path: '#/admin/finance',
+      icon: Wallet
+    },
+    {
+      id: 'settings',
+      label: 'Company Settings',
+      path: '#/admin/settings',
+      icon: Settings
     }
   ];
 
@@ -95,10 +109,9 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
             <nav className="space-y-1">
               {navItems.map((item) => {
                 const Icon = item.icon;
-                const isActive =
-                  activeRoute === '#/admin' ||
-                  activeRoute === '#/admin/' ||
-                  activeRoute.startsWith(item.path);
+                const isDefaultBookings =
+                  item.id === 'bookings' && (activeRoute === '#/admin' || activeRoute === '#/admin/');
+                const isActive = isDefaultBookings || activeRoute.startsWith(item.path);
 
                 return (
                   <a

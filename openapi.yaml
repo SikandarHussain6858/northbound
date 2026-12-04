@@ -1,8 +1,8 @@
 openapi: 3.1.0
 info:
   title: Northbound by HBR API
-  version: 1.0.0
-  description: Version 1 REST API for expedition listings, public seat reservations, and Admin Step 1 Bookings Inbox.
+  version: 5.0.0
+  description: Full-stack REST API for expeditions, bookings, trip management, payment verification, audience marketing, per-trip finance & P&L, and company settings.
 servers:
   - url: /api
 paths:
@@ -182,6 +182,207 @@ paths:
           description: Booking not found
         '409':
           description: Insufficient seats to re-open cancelled booking
+  /settings:
+    get:
+      summary: Get public company contact details and social links
+      responses:
+        '200':
+          description: Public company settings
+  /subscribers:
+    post:
+      summary: Subscribe email to marketing newsletter
+      responses:
+        '201':
+          description: Subscribed
+        '200':
+          description: Deduplicated existing subscriber
+        '400':
+          description: Invalid email
+  /admin/trips:
+    get:
+      summary: List all trips (Draft, Published, Completed)
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: All trips
+    post:
+      summary: Create expedition
+      security:
+        - bearerAuth: []
+      responses:
+        '201':
+          description: Created trip
+  /admin/trips/{id}:
+    put:
+      summary: Update expedition
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Updated trip
+    delete:
+      summary: Delete expedition (blocked with 409 if active bookings exist)
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Deleted
+        '409':
+          description: Active bookings exist
+  /admin/trips/{id}/manifest.csv:
+    get:
+      summary: Export passenger manifest CSV
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: CSV file
+  /admin/trips/{id}/confirmed-phones:
+    get:
+      summary: List formatted Pakistani phone numbers for confirmed passengers
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Phone numbers list
+  /admin/bookings/{id}/verify-payment:
+    post:
+      summary: Verify payment and confirm booking
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Confirmed booking
+  /admin/customers:
+    get:
+      summary: List segmented customers and newsletter subscribers
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Filtered customers
+  /admin/settings:
+    get:
+      summary: Get full company settings including bank/IBFT details
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Full company settings
+    put:
+      summary: Update company settings and bank/IBFT instructions
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Updated company settings
+  /admin/finance/overview:
+    get:
+      summary: Get consolidated finance overview, P&L, transactions, expenses, and refunds
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Finance overview payload
+  /admin/finance/trips/{id}:
+    get:
+      summary: Get isolated per-trip P&L statement and ledger
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Trip finance detail
+        '404':
+          description: Trip not found
+  /admin/finance/trips/{id}/reconcile:
+    patch:
+      summary: Toggle trip financial reconciliation status
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Updated reconciliation state
+  /admin/finance/transactions:
+    get:
+      summary: List payment transactions
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Transactions list
+    post:
+      summary: Record full or partial booking payment
+      security:
+        - bearerAuth: []
+      responses:
+        '201':
+          description: Recorded transaction
+        '400':
+          description: Validation or overpayment error
+  /admin/finance/transactions/{id}:
+    delete:
+      summary: Delete payment transaction and recalculate booking payment balance
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Deleted
+  /admin/expenses:
+    get:
+      summary: List trip-linked and overhead expenses
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Expenses list
+    post:
+      summary: Create expense
+      security:
+        - bearerAuth: []
+      responses:
+        '201':
+          description: Created expense
+  /admin/expenses/{id}:
+    put:
+      summary: Update expense
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Updated expense
+    delete:
+      summary: Delete expense
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Deleted
+  /admin/refunds:
+    get:
+      summary: List refunds
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Refunds list
+    post:
+      summary: Record refund against a booking
+      security:
+        - bearerAuth: []
+      responses:
+        '201':
+          description: Created refund
+        '400':
+          description: Validation or refund exceeds paid amount
+  /admin/refunds/{id}:
+    delete:
+      summary: Delete refund and recalculate booking payment balance
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Deleted
 components:
   securitySchemes:
     bearerAuth:
