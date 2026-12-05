@@ -72,10 +72,10 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
   });
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/70 backdrop-blur-sm animate-fadeIn overflow-y-auto font-poppins">
-      <div className="relative w-full max-w-3xl bg-white rounded-3xl shadow-2xl border border-slate-100 my-8 max-h-[90vh] flex flex-col">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-black/70 backdrop-blur-sm animate-fadeIn font-poppins">
+      <div className="relative w-full max-w-4xl bg-white rounded-2xl shadow-2xl border border-slate-200/80 max-h-[90vh] flex flex-col overflow-hidden">
         {/* Header */}
-        <div className="p-6 border-b border-slate-100 flex items-center justify-between sticky top-0 bg-white z-10 rounded-t-3xl">
+        <div className="px-6 py-5 sm:px-8 border-b border-slate-100 flex items-center justify-between flex-shrink-0 bg-white z-10">
           <div className="flex items-center space-x-3">
             <div>
               <div className="flex items-center space-x-2.5">
@@ -109,7 +109,7 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
         </div>
 
         {/* Modal Body */}
-        <div className="p-6 overflow-y-auto space-y-6 flex-1">
+        <div className="p-6 sm:p-8 overflow-y-auto space-y-7 flex-1">
           {actionError && (
             <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs sm:text-sm flex items-center space-x-2">
               <AlertCircle className="w-4 h-4 flex-shrink-0" />
@@ -118,36 +118,36 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
           )}
 
           {/* Customer & Trip Overview Grid */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             {/* Customer Details Box */}
-            <div className="bg-slate-50/80 p-5 rounded-2xl border border-slate-100 space-y-3">
-              <h4 className="text-xs font-bold text-slate-500 uppercase tracking-wider flex items-center space-x-1.5">
-                <User className="w-3.5 h-3.5 text-slate-700" />
+            <div className="bg-slate-50/70 p-6 rounded-xl border border-slate-200/70 space-y-4">
+              <h4 className="text-xs font-bold text-slate-500 uppercase tracking-wider flex items-center space-x-2">
+                <User className="w-4 h-4 text-slate-700" />
                 <span>Primary Customer Details</span>
               </h4>
 
-              <div className="space-y-2 text-xs sm:text-sm">
+              <div className="space-y-3.5 text-sm">
                 <div>
-                  <span className="text-slate-400 block text-xs">Full Name</span>
+                  <span className="text-slate-400 block text-xs mb-0.5">Full Name</span>
                   <span className="font-semibold text-slate-900">{booking.customerName}</span>
                 </div>
                 <div>
-                  <span className="text-slate-400 block text-xs">Contact Phone</span>
+                  <span className="text-slate-400 block text-xs mb-0.5">Contact Phone</span>
                   <a
                     href={`tel:${booking.phoneNumber}`}
-                    className="font-medium text-slate-900 hover:underline flex items-center space-x-1"
+                    className="font-medium text-slate-900 hover:underline inline-flex items-center space-x-1.5"
                   >
-                    <Phone className="w-3 h-3 text-slate-400" />
+                    <Phone className="w-3.5 h-3.5 text-slate-400" />
                     <span>{booking.phoneNumber}</span>
                   </a>
                 </div>
                 <div>
-                  <span className="text-slate-400 block text-xs">Email Address</span>
+                  <span className="text-slate-400 block text-xs mb-0.5">Email Address</span>
                   <a
                     href={`mailto:${booking.email}`}
-                    className="font-medium text-slate-900 hover:underline flex items-center space-x-1"
+                    className="font-medium text-slate-900 hover:underline inline-flex items-center space-x-1.5 break-all"
                   >
-                    <Mail className="w-3 h-3 text-slate-400" />
+                    <Mail className="w-3.5 h-3.5 text-slate-400 flex-shrink-0" />
                     <span>{booking.email}</span>
                   </a>
                 </div>
@@ -155,37 +155,37 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
             </div>
 
             {/* Expedition & Commercials Box */}
-            <div className="bg-slate-50/80 p-5 rounded-2xl border border-slate-100 space-y-3">
-              <h4 className="text-xs font-bold text-slate-500 uppercase tracking-wider flex items-center space-x-1.5">
-                <Compass className="w-3.5 h-3.5 text-slate-700" />
+            <div className="bg-slate-50/70 p-6 rounded-xl border border-slate-200/70 space-y-4">
+              <h4 className="text-xs font-bold text-slate-500 uppercase tracking-wider flex items-center space-x-2">
+                <Compass className="w-4 h-4 text-slate-700" />
                 <span>Selected Expedition Details</span>
               </h4>
 
-              <div className="space-y-2 text-xs sm:text-sm">
+              <div className="space-y-3.5 text-sm">
                 <div>
-                  <span className="text-slate-400 block text-xs">Trip Title</span>
+                  <span className="text-slate-400 block text-xs mb-0.5">Trip Title</span>
                   <span className="font-bold text-slate-900">{booking.tripTitle}</span>
                 </div>
                 {trip && (
-                  <div className="flex items-center space-x-4 text-xs text-slate-600">
-                    <div className="flex items-center space-x-1">
-                      <Calendar className="w-3 h-3 text-slate-400" />
+                  <div className="flex items-center space-x-3 text-xs text-slate-600">
+                    <div className="flex items-center space-x-1.5">
+                      <Calendar className="w-3.5 h-3.5 text-slate-400" />
                       <span>{trip.dates}</span>
                     </div>
                     <span>·</span>
                     <span>{trip.duration}</span>
                   </div>
                 )}
-                <div className="pt-2 border-t border-slate-200/60 flex items-center justify-between">
+                <div className="pt-3 border-t border-slate-200/70 flex items-center justify-between">
                   <div>
-                    <span className="text-slate-400 block text-xs">Number of Guests</span>
+                    <span className="text-slate-400 block text-xs mb-0.5">Number of Guests</span>
                     <span className="font-bold text-slate-900">
                       {booking.numberOfParticipants} {booking.numberOfParticipants === 1 ? 'Explorer' : 'Explorers'}
                     </span>
                   </div>
                   <div className="text-right">
-                    <span className="text-slate-400 block text-xs">Total Amount</span>
-                    <span className="font-volkhov font-bold text-base sm:text-lg text-slate-900">
+                    <span className="text-slate-400 block text-xs mb-0.5">Total Amount</span>
+                    <span className="font-volkhov font-bold text-lg text-slate-900">
                       {booking.formattedAmount || `PKR ${booking.totalBookingAmount.toLocaleString()}`}
                     </span>
                   </div>
@@ -204,24 +204,24 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
             </div>
 
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 text-slate-400 uppercase tracking-wider font-semibold border-b border-slate-100">
+              <table className="w-full text-left text-sm">
+                <thead className="bg-slate-50 text-slate-400 text-xs uppercase tracking-wider font-semibold border-b border-slate-100">
                   <tr>
-                    <th className="px-4 py-2.5">#</th>
-                    <th className="px-4 py-2.5">Participant Name</th>
-                    <th className="px-4 py-2.5">Age</th>
-                    <th className="px-4 py-2.5">Gender</th>
-                    <th className="px-4 py-2.5">CNIC / Passport</th>
+                    <th className="px-5 py-3">#</th>
+                    <th className="px-5 py-3">Participant Name</th>
+                    <th className="px-5 py-3">Age</th>
+                    <th className="px-5 py-3">Gender</th>
+                    <th className="px-5 py-3">CNIC / Passport</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 font-medium">
                   {booking.participants.map((p, idx) => (
                     <tr key={idx} className="hover:bg-slate-50/60">
-                      <td className="px-4 py-2.5 text-slate-400 font-mono">{idx + 1}</td>
-                      <td className="px-4 py-2.5 font-bold text-slate-900">{p.name}</td>
-                      <td className="px-4 py-2.5 text-slate-600">{p.age ? `${p.age} yrs` : '—'}</td>
-                      <td className="px-4 py-2.5 text-slate-600">{p.gender || '—'}</td>
-                      <td className="px-4 py-2.5 font-mono text-slate-700">
+                      <td className="px-5 py-3.5 text-slate-400 font-mono text-xs">{idx + 1}</td>
+                      <td className="px-5 py-3.5 font-bold text-slate-900">{p.name}</td>
+                      <td className="px-5 py-3.5 text-slate-600">{p.age ? `${p.age} yrs` : '—'}</td>
+                      <td className="px-5 py-3.5 text-slate-600">{p.gender || '—'}</td>
+                      <td className="px-5 py-3.5 font-mono text-xs text-slate-700">
                         {p.cnicOrPassport || 'Not provided'}
                       </td>
                     </tr>
