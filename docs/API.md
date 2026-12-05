@@ -89,6 +89,7 @@
 
 ### Phase 4 (V4) — Permanent Traveler Database & Marketing `[LIVE - V4]`
 - `POST /api/subscribers` — Public newsletter subscription endpoint wired to `Subscribe.tsx`, saved into `customers` (`source = 'newsletter'`).
+- `POST /api/bookings/track` — Public self-service booking tracker (`{ bookingReference, contact }`); verifies email or phone before returning booking details, boarding pass itinerary, and (only when `Confirmed`) `whatsappGroupLink`.
 - `GET /api/admin/customers` — Filterable Traveler & Subscriber directory (`?segment=`, `?destination=`, `?search=`).
 - `GET /api/admin/customers/broadcast.csv` — Export filtered WhatsApp Broadcast contact list CSV.
 - `POST /api/admin/campaigns/trip-launch` — Send New Trip Launch announcement email to opted-in travelers.

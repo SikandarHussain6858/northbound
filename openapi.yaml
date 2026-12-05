@@ -71,6 +71,28 @@ paths:
           description: Trip not found
         '409':
           description: Insufficient seats remaining
+  /bookings/track:
+    post:
+      summary: Self-service booking tracker using booking reference and email or phone
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [bookingReference, contact]
+              properties:
+                bookingReference:
+                  type: string
+                contact:
+                  type: string
+      responses:
+        '200':
+          description: Verified booking and boarding pass summary
+        '400':
+          description: Missing reference or contact
+        '404':
+          description: No matching booking found
   /admin/login:
     post:
       summary: Authenticate administrator

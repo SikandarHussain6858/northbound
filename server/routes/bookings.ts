@@ -316,6 +316,84 @@ export function createPublicBookingsRouter(db: DatabaseSync): Router {
     res.json({ booking: mapBookingRow(db, updated) });
   });
 
+  router.post('/track', (req, res) => {
+    const body = req.body ?? {};
+    const bookingReference =
+      typeof body.bookingReference === 'string' ? body.bookingReference.trim().toUpperCase() : '';
+    const contact = typeof body.contact === 'string' ? body.contact.trim() : '';
+
+    if (!bookingReference || !contact) {
+      res.status(400).json({ error: 'Booking reference and email or phone number are required.' });
+      return;
+    }
+
+    const row = db
+      .prepare('SELECT * FROM bookings WHERE UPPER(booking_reference) = ?')
+      .get(bookingReference) as BookingRow | undefined;
+
+    if (!row) {
+      res.status(404).json({ error: 'No booking found matching that reference and email/phone.' });
+      return;
+    }
+
+    const emailMatch = row.email.trim().toLowerCase() === contact.toLowerCase();
+    const normalizePhoneDigits = (raw: string): string => {
+      const digits = raw.replace(/\D/g, '');
+      if (digits.startsWith('0') && digits.length >= 10) return `92${digits.slice(1)}`;
+      return digits;
+    };
+    const rowDigits = normalizePhoneDigits(row.phone_number);
+    const contactDigits = normalizePhoneDigits(contact);
+    const phoneMatch =
+      contactDigits.length >= 7 &&
+      (rowDigits === contactDigits ||
+        rowDigits.endsWith(contactDigits) ||
+        contactDigits.endsWith(rowDigits));
+
+    if (!emailMatch && !phoneMatch) {
+      res.status(404).json({ error: 'No booking found matching that reference and email/phone.' });
+      return;
+    }
+
+    const booking = mapBookingRow(db, row);
+    const trip = getLiveTripById(db, booking.tripId);
+
+    res.json({
+      booking: {
+        bookingReference: booking.bookingReference,
+        tripId: booking.tripId,
+        tripTitle: booking.tripTitle,
+        customerName: booking.customerName,
+        email: booking.email,
+        phoneNumber: booking.phoneNumber,
+        numberOfParticipants: booking.numberOfParticipants,
+        totalBookingAmount: booking.totalBookingAmount,
+        formattedAmount: booking.formattedAmount,
+        bookingDate: booking.bookingDate,
+        bookingStatus: booking.bookingStatus,
+        payment: booking.payment,
+        specialRequests: booking.specialRequests,
+        customAnswers: booking.customAnswers
+      },
+      trip: trip
+        ? {
+            id: trip.id,
+            title: trip.title,
+            destination: trip.destination,
+            location: trip.location,
+            dates: trip.dates,
+            departureDate: trip.departureDate,
+            returnDate: trip.returnDate,
+            duration: trip.duration,
+            itinerary: trip.itinerary,
+            instructions: trip.instructions,
+            whatsappGroupLink:
+              booking.bookingStatus === 'Confirmed' ? trip.whatsappGroupLink : undefined
+          }
+        : null
+    });
+  });
+
   return router;
 }
 

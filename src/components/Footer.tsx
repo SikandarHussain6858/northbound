@@ -2,7 +2,11 @@ import React from 'react';
 import { BrandLogo } from './BrandLogo';
 import { usePublicSettings } from '../services/api';
 
-export const Footer: React.FC = () => {
+interface FooterProps {
+  onTrackBookingClick?: () => void;
+}
+
+export const Footer: React.FC<FooterProps> = ({ onTrackBookingClick }) => {
   const settings = usePublicSettings();
   return (
     <footer className="relative w-full max-w-[1240px] mx-auto pt-16 pb-12 px-6 sm:px-8 overflow-hidden">
@@ -52,6 +56,17 @@ export const Footer: React.FC = () => {
                 How It Works
               </a>
             </li>
+            {onTrackBookingClick && (
+              <li>
+                <button
+                  type="button"
+                  onClick={onTrackBookingClick}
+                  className="hover:text-[#0F162A] transition-colors text-left"
+                >
+                  Track My Booking
+                </button>
+              </li>
+            )}
           </ul>
         </div>
 

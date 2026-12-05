@@ -1,7 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { BrandLogo } from './BrandLogo';
 
-export const Navbar: React.FC = () => {
+interface NavbarProps {
+  onTrackBookingClick?: () => void;
+}
+
+export const Navbar: React.FC<NavbarProps> = ({ onTrackBookingClick }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
 
@@ -50,6 +54,19 @@ export const Navbar: React.FC = () => {
                 <span className="absolute -bottom-1 left-0 h-[2px] w-full origin-left scale-x-0 bg-current transition-transform duration-300 group-hover:scale-x-100" />
               </a>
             ))}
+            {onTrackBookingClick && (
+              <button
+                type="button"
+                onClick={onTrackBookingClick}
+                className={`px-4 py-2 rounded-full text-xs xl:text-sm font-semibold border transition-all ${
+                  solid
+                    ? 'border-[#0F162A] text-[#0F162A] hover:bg-[#0F162A] hover:text-white'
+                    : 'border-white/60 text-white hover:bg-white hover:text-[#0F162A]'
+                }`}
+              >
+                Track Booking
+              </button>
+            )}
           </nav>
 
           {/* Mobile Hamburger Button */}
@@ -84,6 +101,18 @@ export const Navbar: React.FC = () => {
                 {link.name}
               </a>
             ))}
+            {onTrackBookingClick && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onTrackBookingClick();
+                }}
+                className="w-full py-2.5 px-4 rounded-xl bg-[#0F162A] text-white font-semibold text-sm text-center"
+              >
+                Track My Booking
+              </button>
+            )}
           </div>
         )}
       </div>

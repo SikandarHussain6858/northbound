@@ -224,6 +224,49 @@ async function run(): Promise<void> {
     assert.equal(reconcileData.isFinanciallyReconciled, true);
     console.log('✓ Finance overview, monthly breakdown, and trip reconciliation verified');
 
+    // 6. Track My Booking (PII protection & WhatsApp link unlock)
+    await fetch(`${baseUrl}/admin/trips/hunza-autumn`, {
+      method: 'PUT',
+      headers: authHeaders,
+      body: JSON.stringify({ whatsappGroupLink: 'https://chat.whatsapp.com/TestHunzaGroup' })
+    });
+
+    const badTrackRes = await fetch(`${baseUrl}/bookings/track`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ bookingReference: 'NB-2026-8812', contact: 'wrong@example.com' })
+    });
+    assert.equal(badTrackRes.status, 404);
+
+    // bkg-102 is Pending -> whatsappGroupLink must stay hidden
+    const pendingTrackRes = await fetch(`${baseUrl}/bookings/track`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ bookingReference: 'NB-2026-8815', contact: '03219876543' })
+    });
+    assert.equal(pendingTrackRes.status, 200);
+    const pendingTrackData = (await pendingTrackRes.json()) as {
+      booking: { bookingStatus: string };
+      trip: { whatsappGroupLink?: string } | null;
+    };
+    assert.equal(pendingTrackData.booking.bookingStatus, 'Pending');
+    assert.equal(pendingTrackData.trip?.whatsappGroupLink, undefined);
+
+    // bkg-101 (hunza-autumn) is Confirmed -> whatsappGroupLink unlocked
+    const confirmedTrackRes = await fetch(`${baseUrl}/bookings/track`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ bookingReference: 'NB-2026-8812', contact: 'zainab.ahmed@example.com' })
+    });
+    assert.equal(confirmedTrackRes.status, 200);
+    const confirmedTrackData = (await confirmedTrackRes.json()) as {
+      booking: { bookingStatus: string; customerName: string };
+      trip: { whatsappGroupLink?: string } | null;
+    };
+    assert.equal(confirmedTrackData.booking.bookingStatus, 'Confirmed');
+    assert.equal(confirmedTrackData.trip?.whatsappGroupLink, 'https://chat.whatsapp.com/TestHunzaGroup');
+    console.log('✓ POST /api/bookings/track verifies contact & unlocks WhatsApp link when Confirmed');
+
     console.log('\nAll Version 5 API integration tests passed!');
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));

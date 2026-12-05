@@ -12,6 +12,7 @@ import { Subscribe } from './components/Subscribe';
 import { Footer } from './components/Footer';
 import { VideoModal, AuthModal } from './components/Modals';
 import { ReservationModal } from './components/ReservationModal';
+import { TrackBookingModal } from './components/TrackBookingModal';
 import { DestinationMarquee } from './components/DestinationMarquee';
 import { ScrollReveal } from './components/ScrollReveal';
 import { ScrollProgressBar } from './components/ScrollProgressBar';
@@ -40,6 +41,9 @@ export const App: React.FC = () => {
 
   // Reservation Modal State
   const [reservationModalOpen, setReservationModalOpen] = useState(false);
+  const [trackModalOpen, setTrackModalOpen] = useState(
+    typeof window !== 'undefined' && window.location.hash === '#/track'
+  );
   const [reservationTripId, setReservationTripId] = useState<string | null>(null);
   const { trips: publicTrips } = usePublicTrips();
   const reservationTrip: Trip | null =
@@ -123,7 +127,7 @@ export const App: React.FC = () => {
   return (
     <div className="min-h-screen bg-white text-[#475569] font-poppins selection:bg-[#0F162A]/10 selection:text-[#0F162A] relative overflow-x-hidden">
       {/* 1. Navbar with Northbound by HBR Logo */}
-      <Navbar />
+      <Navbar onTrackBookingClick={() => setTrackModalOpen(true)} />
 
       <ScrollProgressBar />
 
@@ -173,7 +177,7 @@ export const App: React.FC = () => {
       </main>
 
       {/* 3. Footer */}
-      <Footer />
+      <Footer onTrackBookingClick={() => setTrackModalOpen(true)} />
 
       <ScrollToTop />
 
@@ -195,6 +199,11 @@ export const App: React.FC = () => {
         isOpen={reservationModalOpen}
         onClose={() => setReservationModalOpen(false)}
         trip={reservationTrip}
+      />
+
+      <TrackBookingModal
+        isOpen={trackModalOpen}
+        onClose={() => setTrackModalOpen(false)}
       />
 
       {/* Destination Quick-Booking Toast Notification */}

@@ -504,6 +504,50 @@ export const api = {
       true
     );
     notifyFinanceRefresh();
+  },
+
+  async trackBooking(
+    bookingReference: string,
+    contact: string
+  ): Promise<{
+    booking: {
+      bookingReference: string;
+      tripId: string;
+      tripTitle: string;
+      customerName: string;
+      email: string;
+      phoneNumber: string;
+      numberOfParticipants: number;
+      totalBookingAmount: number;
+      formattedAmount: string;
+      bookingDate: string;
+      bookingStatus: BookingStatus;
+      payment: Booking['payment'];
+      specialRequests?: string;
+      customAnswers?: CustomAnswer[];
+    };
+    trip: {
+      id: string;
+      title: string;
+      destination: string;
+      location: string;
+      dates: string;
+      departureDate: string;
+      returnDate: string;
+      duration: string;
+      itinerary: Trip['itinerary'];
+      instructions: string[];
+      whatsappGroupLink?: string;
+    } | null;
+  }> {
+    return request(
+      '/bookings/track',
+      {
+        method: 'POST',
+        body: JSON.stringify({ bookingReference, contact })
+      },
+      false
+    );
   }
 };
 
