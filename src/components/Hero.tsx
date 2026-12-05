@@ -1,6 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Play, CalendarDays, Users, ChevronDown } from 'lucide-react';
-import { MountainScene, MOUNTAIN_SCENES } from './MountainScene';
+import React, { useState } from 'react';
+import { Play, CalendarDays, ArrowRight } from 'lucide-react';
 import { usePublicTrips } from '../services/api';
 
 interface HeroProps {
@@ -9,199 +8,158 @@ interface HeroProps {
   onBookTrip?: (name: string, price: string) => void;
 }
 
-const SCENE_MS = 7000;
+const FALLBACK_HERO_SLIDES = [
+  {
+    id: 'hunza-autumn',
+    title: 'Autumn in Hunza & Khunjerab Pass',
+    destination: 'Hunza Valley',
+    dates: 'Oct 18 - Oct 25, 2026',
+    formattedPrice: 'PKR 89,000',
+    spotsLeft: 10,
+    image: '/photos/hunza-passu.jpg'
+  }
+];
 
 export const Hero: React.FC<HeroProps> = ({ onFindOutMore, onPlayDemo, onBookTrip }) => {
-  const [active, setActive] = useState(0);
-  const sectionRef = useRef<HTMLElement>(null);
-  const frame = useRef<number | null>(null);
   const { trips } = usePublicTrips();
+  const [activeIndex, setActiveIndex] = useState(0);
 
-  // Auto-advance the mountain scenes; restarting whenever the user picks one
-  useEffect(() => {
-    const id = window.setTimeout(
-      () => setActive((a) => (a + 1) % MOUNTAIN_SCENES.length),
-      SCENE_MS
-    );
-    return () => window.clearTimeout(id);
-  }, [active]);
-
-  // Scroll-linked parallax
-  useEffect(() => {
-    const onScroll = () => {
-      const el = sectionRef.current;
-      if (!el) return;
-      el.style.setProperty('--sy', String(Math.min(window.scrollY, 1000)));
-    };
-    onScroll();
-    window.addEventListener('scroll', onScroll, { passive: true });
-    return () => window.removeEventListener('scroll', onScroll);
-  }, []);
-
-  // Pointer-linked parallax (desktop)
-  const handlePointer = (e: React.PointerEvent<HTMLElement>) => {
-    if (e.pointerType !== 'mouse') return;
-    const el = sectionRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const mx = (e.clientX - rect.left) / rect.width - 0.5;
-    const my = (e.clientY - rect.top) / rect.height - 0.5;
-    if (frame.current) cancelAnimationFrame(frame.current);
-    frame.current = requestAnimationFrame(() => {
-      el.style.setProperty('--mx', mx.toFixed(3));
-      el.style.setProperty('--my', my.toFixed(3));
-    });
-  };
-
-  const today = new Date().toISOString().slice(0, 10);
-  const nextTrip = trips
-    .filter((t) => t.status === 'Published' && t.departureDate >= today)
-    .sort((a, b) => a.departureDate.localeCompare(b.departureDate))[0];
-
-  const scene = MOUNTAIN_SCENES[active];
+  const publishedTrips = trips.filter((t) => t.status === 'Published');
+  const heroTrips = publishedTrips.length > 0 ? publishedTrips.slice(0, 4) : FALLBACK_HERO_SLIDES;
+  const safeIndex = activeIndex < heroTrips.length ? activeIndex : 0;
+  const activeTrip = heroTrips[safeIndex];
 
   return (
-    <section
-      ref={sectionRef}
-      onPointerMove={handlePointer}
-      className="relative w-full min-h-[100svh] lg:min-h-[760px] overflow-hidden bg-[#0c1431] text-white"
-    >
-      <MountainScene active={active} />
+    <section className="relative w-full min-h-[100svh] lg:min-h-[760px] overflow-hidden bg-[#0F162A] text-white flex flex-col justify-between">
+      {/* Full-Screen Real Photography Backdrop with Crossfade + Scale Settle */}
+      <div className="absolute inset-0 z-0">
+        {heroTrips.map((trip, idx) => {
+          const isCurrent = idx === safeIndex;
+          return (
+            <div
+              key={trip.id}
+              className={`absolute inset-0 transition-all duration-700 ease-out ${
+                isCurrent ? 'opacity-100 scale-100' : 'opacity-0 scale-[1.04] pointer-events-none'
+              }`}
+            >
+              <img
+                src={trip.image || '/photos/hunza-passu.jpg'}
+                alt={trip.title}
+                onError={(e) => {
+                  (e.target as HTMLImageElement).src = '/photos/hunza-passu.jpg';
+                }}
+                className="w-full h-full object-cover"
+              />
+            </div>
+          );
+        })}
+        <div className="absolute inset-0 bg-gradient-to-t from-[#0F162A] via-[#0F162A]/45 to-[#0F162A]/55" />
+      </div>
 
-      <div className="relative z-10 w-full max-w-[1240px] mx-auto px-6 sm:px-8 pt-36 sm:pt-40 pb-[30vh] sm:pb-[26vh] min-h-[100svh] lg:min-h-[760px] flex flex-col justify-between">
-        {/* Headline block */}
-        <div className="max-w-[720px]">
-          <h1 className="font-volkhov font-bold text-[44px] leading-[1.02] sm:text-7xl lg:text-[88px] tracking-[-0.03em]">
-            <span className="block overflow-hidden pb-1">
-              <span className="block hero-line" style={{ animationDelay: '150ms' }}>
-                Go north.
-              </span>
-            </span>
-            <span className="block overflow-hidden pb-2">
-              <span className="block hero-line" style={{ animationDelay: '320ms' }}>
-                The Karakoram is waiting.
-              </span>
-            </span>
+      {/* Main Content */}
+      <div className="relative z-10 w-full max-w-[1240px] mx-auto px-6 sm:px-8 pt-32 sm:pt-36 pb-10 flex-1 flex flex-col justify-between">
+        <div className="max-w-[700px] my-auto py-8">
+          <h1 className="font-volkhov font-bold text-[42px] leading-[1.04] sm:text-6xl lg:text-[78px] tracking-[-0.02em] text-white">
+            Go north.
+            <span className="block mt-1">The Karakoram is waiting.</span>
           </h1>
 
-          <p
-            className="fade-up mt-6 max-w-[500px] text-base sm:text-lg leading-relaxed text-white/80"
-            style={{ animationDelay: '650ms' }}
-          >
-            Small-group trips from Islamabad to Hunza, Skardu, Fairy Meadows and Deosai, with
-            local guides, warm stays and every permit sorted.
+          <p className="mt-5 max-w-[500px] text-base sm:text-lg leading-relaxed text-white/85">
+            Small-group expeditions from Islamabad to Hunza, Skardu, Fairy Meadows, and Kumrat—with local mountain leads, warm stays, and every permit handled.
           </p>
 
-          <div className="fade-up mt-9 flex flex-wrap items-center gap-6" style={{ animationDelay: '850ms' }}>
+          <div className="mt-8 flex flex-wrap items-center gap-5">
             <button
+              type="button"
               onClick={onFindOutMore}
-              className="group relative overflow-hidden bg-white text-[#0F162A] font-semibold text-base sm:text-[17px] px-7 py-4 rounded-full shadow-[0_20px_40px_rgba(0,0,0,0.25)] transition-transform hover:-translate-y-0.5 active:translate-y-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white"
+              className="bg-white text-[#0F162A] hover:bg-slate-100 font-semibold text-sm sm:text-base px-7 py-3.5 rounded-full shadow-lg transition-transform hover:-translate-y-0.5 active:translate-y-0"
             >
-              <span className="relative z-10">See upcoming trips</span>
-              <span className="absolute inset-0 -translate-x-full group-hover:translate-x-0 bg-[#e8eef8] transition-transform duration-500 ease-out" />
+              See upcoming trips
             </button>
 
             <button
+              type="button"
               onClick={onPlayDemo}
-              className="group flex items-center gap-3 font-medium text-white/90 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white rounded-full"
+              className="group inline-flex items-center gap-3 text-sm sm:text-base font-medium text-white/90 hover:text-white transition-colors"
             >
-              <span className="relative flex h-14 w-14 items-center justify-center rounded-full border border-white/40 bg-white/10 backdrop-blur-sm transition-transform group-hover:scale-110">
-                <span className="absolute inset-0 rounded-full border border-white/40 animate-ping-slow" />
-                <Play className="h-5 w-5 fill-white translate-x-[1px]" />
+              <span className="flex h-11 w-11 items-center justify-center rounded-full border border-white/40 bg-white/10 backdrop-blur-sm transition-transform group-hover:scale-105">
+                <Play className="h-4 w-4 fill-white translate-x-[1px]" />
               </span>
-              Watch the drone film
+              <span>Watch expedition film</span>
             </button>
           </div>
         </div>
 
-        {/* Bottom row: live next departure + scene caption */}
-        <div className="mt-14 flex flex-col-reverse gap-8 md:flex-row md:items-end md:justify-between">
-          {nextTrip ? (
-            <div
-              className="fade-up w-full max-w-[380px] rounded-2xl border border-white/20 bg-white/10 p-5 backdrop-blur-md shadow-[0_20px_50px_rgba(0,0,0,0.25)]"
-              style={{ animationDelay: '1100ms' }}
-            >
-              <div className="flex items-center justify-between">
-                <p className="text-sm text-white/70">Next departure</p>
-                <span className="flex items-center gap-1.5 text-xs text-emerald-300">
-                  <span className="relative flex h-2 w-2">
-                    <span className="absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75 animate-ping" />
-                    <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
-                  </span>
-                  Booking open
-                </span>
-              </div>
-              <p className="mt-1.5 font-volkhov text-xl font-bold leading-snug">{nextTrip.title}</p>
-              <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-sm text-white/80">
-                <span className="flex items-center gap-1.5">
-                  <CalendarDays className="h-4 w-4" />
-                  {nextTrip.dates}
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <Users className="h-4 w-4" />
-                  {nextTrip.spotsLeft} seats left
-                </span>
-              </div>
-              <div className="mt-4 flex items-center justify-between">
-                <span className="text-sm">
-                  <span className="font-semibold text-white">{nextTrip.formattedPrice}</span>
-                  <span className="text-white/60"> per person</span>
-                </span>
-                <button
-                  onClick={() => onBookTrip?.(nextTrip.destination, nextTrip.formattedPrice)}
-                  className="rounded-full bg-white px-4 py-2 text-sm font-semibold text-[#0F162A] transition hover:bg-[#e8eef8] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-                >
-                  Reserve a seat
-                </button>
-              </div>
-            </div>
-          ) : (
-            <span />
-          )}
+        {/* Bottom Interactive Trip Switcher Rail */}
+        <div className="pt-6 border-t border-white/15">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
+            <span className="text-xs font-medium text-white/70">
+              Hover or select an upcoming trip to preview
+            </span>
+            {activeTrip && (
+              <button
+                type="button"
+                onClick={() =>
+                  onBookTrip?.(
+                    activeTrip.title,
+                    activeTrip.formattedPrice || 'PKR 89,000'
+                  )
+                }
+                className="inline-flex items-center space-x-1.5 text-xs font-semibold text-white hover:text-emerald-300 transition-colors self-start sm:self-auto"
+              >
+                <span>Reserve {activeTrip.destination} ({activeTrip.formattedPrice})</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
 
-          {/* Scene caption + progress */}
-          <div className="md:text-right" aria-live="polite">
-            <div key={scene.key} className="caption-in">
-              <p className="font-volkhov text-3xl sm:text-4xl font-bold">{scene.name}</p>
-              <p className="mt-1 text-sm text-white/75">
-                {scene.altitude}, {scene.region}
-              </p>
-              <p className="text-xs text-white/55">{scene.time} view</p>
-            </div>
-            <div className="mt-4 flex gap-2 md:justify-end">
-              {MOUNTAIN_SCENES.map((s, i) => (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+            {heroTrips.map((trip, idx) => {
+              const isSelected = idx === safeIndex;
+              return (
                 <button
-                  key={s.key}
-                  onClick={() => setActive(i)}
-                  aria-label={`Show ${s.name}`}
-                  aria-current={i === active}
-                  className="group py-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white rounded"
+                  key={trip.id}
+                  type="button"
+                  onMouseEnter={() => setActiveIndex(idx)}
+                  onClick={() => {
+                    setActiveIndex(idx);
+                    onBookTrip?.(trip.title, trip.formattedPrice || 'PKR 89,000');
+                  }}
+                  className={`text-left p-3.5 rounded-2xl border transition-all duration-300 backdrop-blur-md ${
+                    isSelected
+                      ? 'bg-white text-[#0F162A] border-white shadow-xl'
+                      : 'bg-white/10 text-white border-white/15 hover:bg-white/20'
+                  }`}
                 >
-                  <span className="relative block h-[3px] w-10 sm:w-12 overflow-hidden rounded-full bg-white/30 group-hover:bg-white/50">
-                    {i < active && <span className="absolute inset-0 bg-white" />}
-                    {i === active && (
-                      <span
-                        key={`p-${active}`}
-                        className="scene-progress absolute inset-0 bg-white"
-                        style={{ animationDuration: `${SCENE_MS}ms` }}
-                      />
-                    )}
-                  </span>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-volkhov font-bold text-sm truncate">
+                      {trip.destination}
+                    </span>
+                    <span
+                      className={`text-[11px] font-semibold shrink-0 ${
+                        isSelected ? 'text-emerald-700' : 'text-emerald-300'
+                      }`}
+                    >
+                      {trip.spotsLeft} left
+                    </span>
+                  </div>
+                  <div
+                    className={`mt-1.5 flex items-center justify-between text-[11px] ${
+                      isSelected ? 'text-slate-600' : 'text-white/75'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-1 truncate">
+                      <CalendarDays className="w-3 h-3 shrink-0" />
+                      <span className="truncate">{trip.dates}</span>
+                    </span>
+                    <span className="font-semibold shrink-0 ml-2">{trip.formattedPrice}</span>
+                  </div>
                 </button>
-              ))}
-            </div>
+              );
+            })}
           </div>
         </div>
       </div>
-
-      {/* Scroll cue */}
-      <button
-        onClick={onFindOutMore}
-        aria-label="Scroll to trips"
-        className="absolute bottom-6 left-1/2 z-10 -translate-x-1/2 text-[#0F162A]/60 hover:text-[#0F162A] animate-bounce-slow"
-      >
-        <ChevronDown className="h-6 w-6" />
-      </button>
     </section>
   );
 };

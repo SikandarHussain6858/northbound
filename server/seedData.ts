@@ -22,11 +22,11 @@ export const SEED_TRIPS: Trip[] = [
     spotsLeft: 10,
     badge: 'Filling Fast',
     badgeColor: 'bg-amber-50 text-amber-800 border-amber-200',
-    image: 'https://images.unsplash.com/photo-1588668214407-6ea9a6d8c272?auto=format&fit=crop&w=800&q=80',
-    fallbackImage: '/assets/9b93e.png',
+    image: '/photos/hunza-autumn.jpg',
+    fallbackImage: '/photos/hunza-passu.jpg',
     additionalImages: [
-      'https://images.unsplash.com/photo-1588668214407-6ea9a6d8c272?auto=format&fit=crop&w=800&q=80',
-      'https://images.unsplash.com/photo-1627894483216-2138af692e32?auto=format&fit=crop&w=800&q=80'
+      '/photos/hunza-passu.jpg',
+      '/photos/attabad-lake.jpg'
     ],
     description:
       'Experience northern Pakistan’s golden autumn season as poplar and apricot trees turn amber across the Hunza Valley beneath Rakaposhi and Ultar Sar.',
@@ -125,10 +125,10 @@ export const SEED_TRIPS: Trip[] = [
     spotsLeft: 9,
     badge: 'Guaranteed Departure',
     badgeColor: 'bg-emerald-50 text-emerald-800 border-emerald-200',
-    image: 'https://images.unsplash.com/photo-1627894483216-2138af692e32?auto=format&fit=crop&w=800&q=80',
-    fallbackImage: '/assets/f23d0.png',
+    image: '/photos/baltoro-k2.jpg',
+    fallbackImage: '/photos/katpana-desert.jpg',
     additionalImages: [
-      'https://images.unsplash.com/photo-1627894483216-2138af692e32?auto=format&fit=crop&w=800&q=80'
+      '/photos/katpana-desert.jpg'
     ],
     description:
       'Witness snow-covered sand dunes of the world’s highest cold desert, frozen Kachura lakes, and serene heritage fort palaces in Baltistan.',
@@ -184,10 +184,10 @@ export const SEED_TRIPS: Trip[] = [
     spotsLeft: 6,
     badge: 'Limited Seats',
     badgeColor: 'bg-rose-50 text-rose-800 border-rose-200',
-    image: 'https://images.unsplash.com/photo-1596701062351-8c2c14d1fdd0?auto=format&fit=crop&w=800&q=80',
-    fallbackImage: '/assets/6194b.png',
+    image: '/photos/fairy-meadows.jpg',
+    fallbackImage: '/photos/nanga-parbat.jpg',
     additionalImages: [
-      'https://images.unsplash.com/photo-1596701062351-8c2c14d1fdd0?auto=format&fit=crop&w=800&q=80'
+      '/photos/nanga-parbat.jpg'
     ],
     description:
       'An iconic alpine adventure featuring the thrilling Raikhot gorge 4x4 ride and cozy wooden cabins facing Nanga Parbat’s colossal 8,126m Killer Mountain face.',
@@ -241,10 +241,10 @@ export const SEED_TRIPS: Trip[] = [
     spotsLeft: 12,
     badge: 'Early Bird Pricing',
     badgeColor: 'bg-indigo-50 text-indigo-800 border-indigo-200',
-    image: 'https://images.unsplash.com/photo-1506744038136-46273834b3fb?auto=format&fit=crop&w=800&q=80',
-    fallbackImage: '/assets/2e30a.png',
+    image: '/photos/kumrat-valley.jpg',
+    fallbackImage: '/photos/attabad-lake.jpg',
     additionalImages: [
-      'https://images.unsplash.com/photo-1506744038136-46273834b3fb?auto=format&fit=crop&w=800&q=80'
+      '/photos/attabad-lake.jpg'
     ],
     description:
       'Dense virgin deodar forests, roaring glacial streams, and an unforgettable mountain hike to the turquoise bowl of Katora Lake in Upper Dir.',

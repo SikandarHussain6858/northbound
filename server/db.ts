@@ -254,6 +254,22 @@ export function initDatabase(dbPath?: string): DatabaseSync {
 
   seedDatabase(db);
   backfillCustomersFromBookings(db);
+
+  // Idempotent photo migration: replace legacy template/Unsplash URLs on seeded trips with local /photos/
+  const updateSeededPhotos = db.prepare(`
+    UPDATE trips
+    SET image = ?, fallback_image = ?, additional_images_json = ?
+    WHERE id = ? AND (image LIKE 'https://images.unsplash.com/%' OR fallback_image LIKE '/assets/%')
+  `);
+  for (const t of SEED_TRIPS) {
+    updateSeededPhotos.run(
+      t.image,
+      t.fallbackImage ?? null,
+      JSON.stringify(t.additionalImages ?? []),
+      t.id
+    );
+  }
+
   return db;
 }
 

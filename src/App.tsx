@@ -1,20 +1,15 @@
 import React, { useState, useEffect } from 'react';
 import { Navbar } from './components/Navbar';
 import { Hero } from './components/Hero';
-import { Services } from './components/Services';
-import { Destinations } from './components/Destinations';
 import { UpcomingTrips } from './components/UpcomingTrips';
 import { BookingSteps } from './components/BookingSteps';
 import { PastTrips } from './components/PastTrips';
 import { Testimonials } from './components/Testimonials';
-import { BrandLogos } from './components/BrandLogos';
 import { Subscribe } from './components/Subscribe';
 import { Footer } from './components/Footer';
 import { VideoModal, AuthModal } from './components/Modals';
 import { ReservationModal } from './components/ReservationModal';
 import { TrackBookingModal } from './components/TrackBookingModal';
-import { DestinationMarquee } from './components/DestinationMarquee';
-import { ScrollReveal } from './components/ScrollReveal';
 import { ScrollProgressBar } from './components/ScrollProgressBar';
 import { ScrollToTop } from './components/ScrollToTop';
 import { Trip } from './types/trip';
@@ -131,49 +126,23 @@ export const App: React.FC = () => {
 
       <ScrollProgressBar />
 
-      {/* 2. Main Content Flow */}
+      {/* 2. Lean 5-Section Editorial Flow */}
       <main>
-        {/* Hero: animated, ever-changing Karakoram scene */}
         <Hero
           onFindOutMore={handleFindOutMore}
           onPlayDemo={() => setVideoModalOpen(true)}
           onBookTrip={handleSelectTrip}
         />
 
-        {/* Scrolling strip of valleys we travel to */}
-        <DestinationMarquee />
+        <UpcomingTrips onBookTrip={handleSelectTrip} />
 
-        <ScrollReveal>
-          <Services />
-        </ScrollReveal>
+        <PastTrips />
 
-        <ScrollReveal>
-          <Destinations onSelectDestination={handleSelectTrip} />
-        </ScrollReveal>
+        <BookingSteps />
 
-        <ScrollReveal>
-          <UpcomingTrips onBookTrip={handleSelectTrip} />
-        </ScrollReveal>
+        <Testimonials />
 
-        <ScrollReveal>
-          <BookingSteps />
-        </ScrollReveal>
-
-        <ScrollReveal>
-          <PastTrips />
-        </ScrollReveal>
-
-        <ScrollReveal>
-          <Testimonials />
-        </ScrollReveal>
-
-        <ScrollReveal>
-          <BrandLogos />
-        </ScrollReveal>
-
-        <ScrollReveal>
-          <Subscribe />
-        </ScrollReveal>
+        <Subscribe />
       </main>
 
       {/* 3. Footer */}

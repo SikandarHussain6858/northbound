@@ -21,9 +21,8 @@ export const Navbar: React.FC<NavbarProps> = ({ onTrackBookingClick }) => {
   const ink = solid ? 'text-[#0F162A] hover:text-[#475569]' : 'text-white hover:text-white/75';
 
   const navLinks = [
-    { name: 'Destinations', href: '#destinations' },
     { name: 'Upcoming Trips', href: '#upcoming-trips' },
-    { name: 'Past Expeditions', href: '#past-trips' },
+    { name: 'Field Notes', href: '#past-trips' },
     { name: 'How It Works', href: '#booking-steps' },
     { name: 'Reviews', href: '#testimonials' },
   ];
