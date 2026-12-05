@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Play, CalendarDays, ArrowRight } from 'lucide-react';
 import { usePublicTrips } from '../services/api';
 
@@ -23,11 +23,20 @@ const FALLBACK_HERO_SLIDES = [
 export const Hero: React.FC<HeroProps> = ({ onFindOutMore, onPlayDemo, onBookTrip }) => {
   const { trips } = usePublicTrips();
   const [activeIndex, setActiveIndex] = useState(0);
+  const [isPaused, setIsPaused] = useState(false);
 
   const publishedTrips = trips.filter((t) => t.status === 'Published');
   const heroTrips = publishedTrips.length > 0 ? publishedTrips.slice(0, 4) : FALLBACK_HERO_SLIDES;
   const safeIndex = activeIndex < heroTrips.length ? activeIndex : 0;
   const activeTrip = heroTrips[safeIndex];
+
+  useEffect(() => {
+    if (heroTrips.length <= 1 || isPaused) return;
+    const timer = window.setInterval(() => {
+      setActiveIndex((prev) => (prev + 1) % heroTrips.length);
+    }, 5500);
+    return () => window.clearInterval(timer);
+  }, [heroTrips.length, isPaused]);
 
   return (
     <section className="relative w-full min-h-[100svh] lg:min-h-[760px] overflow-hidden bg-[#0F162A] text-white flex flex-col justify-between">
@@ -113,7 +122,11 @@ export const Hero: React.FC<HeroProps> = ({ onFindOutMore, onPlayDemo, onBookTri
             )}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+          <div
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5"
+            onMouseEnter={() => setIsPaused(true)}
+            onMouseLeave={() => setIsPaused(false)}
+          >
             {heroTrips.map((trip, idx) => {
               const isSelected = idx === safeIndex;
               return (
