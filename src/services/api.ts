@@ -548,6 +548,20 @@ export const api = {
       },
       false
     );
+  },
+
+  async uploadAdminMedia(
+    dataUrl: string,
+    filename?: string
+  ): Promise<{ id: string; url: string; mimeType: string; sizeBytes: number }> {
+    return request(
+      '/admin/media',
+      {
+        method: 'POST',
+        body: JSON.stringify({ dataUrl, filename })
+      },
+      true
+    );
   }
 };
 

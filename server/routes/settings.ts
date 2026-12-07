@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import type { DatabaseSync } from 'node:sqlite';
+import type { AppDatabase, DbExecutor } from '../db.js';
 import { createRequireAdminAuth } from '../middleware/auth.js';
 import { SEED_COMPANY_SETTINGS } from '../seedData.js';
 import type { CompanySettings, BankDetails } from '../../src/types/settings.js';
@@ -18,10 +18,8 @@ interface CompanySettingsRow {
   updated_at: string;
 }
 
-export function getCompanySettings(db: DatabaseSync): CompanySettings {
-  const row = db
-    .prepare('SELECT * FROM company_settings WHERE id = ?')
-    .get('default') as CompanySettingsRow | undefined;
+export async function getCompanySettings(db: DbExecutor): Promise<CompanySettings> {
+  const row = await db.get<CompanySettingsRow>('SELECT * FROM company_settings WHERE id = ?', 'default');
 
   if (!row) {
     return SEED_COMPANY_SETTINGS;
@@ -61,39 +59,48 @@ export function getCompanySettings(db: DatabaseSync): CompanySettings {
   };
 }
 
-export function createPublicSettingsRouter(db: DatabaseSync): Router {
+export function createPublicSettingsRouter(db: AppDatabase): Router {
   const router = Router();
 
-  router.get('/', (_req, res) => {
-    const full = getCompanySettings(db);
-    res.json({
-      settings: {
-        companyName: full.companyName,
-        tagline: full.tagline,
-        introduction: full.introduction,
-        contactEmail: full.contactEmail,
-        supportPhone: full.supportPhone,
-        whatsappNumber: full.whatsappNumber,
-        officeAddress: full.officeAddress,
-        socialLinks: full.socialLinks
-      }
-    });
+  router.get('/', async (_req, res, next) => {
+    try {
+      const full = await getCompanySettings(db);
+      res.json({
+        settings: {
+          companyName: full.companyName,
+          tagline: full.tagline,
+          introduction: full.introduction,
+          contactEmail: full.contactEmail,
+          supportPhone: full.supportPhone,
+          whatsappNumber: full.whatsappNumber,
+          officeAddress: full.officeAddress,
+          socialLinks: full.socialLinks
+        }
+      });
+    } catch (err) {
+      next(err);
+    }
   });
 
   return router;
 }
 
-export function createAdminSettingsRouter(db: DatabaseSync): Router {
+export function createAdminSettingsRouter(db: AppDatabase): Router {
   const router = Router();
   router.use(createRequireAdminAuth(db));
 
-  router.get('/', (_req, res) => {
-    res.json({ settings: getCompanySettings(db) });
+  router.get('/', async (_req, res, next) => {
+    try {
+      res.json({ settings: await getCompanySettings(db) });
+    } catch (err) {
+      next(err);
+    }
   });
 
-  router.put('/', (req, res) => {
-    const body = req.body ?? {};
-    const existing = getCompanySettings(db);
+  router.put('/', async (req, res, next) => {
+    try {
+      const body = req.body ?? {};
+      const existing = await getCompanySettings(db);
 
     const companyName =
       typeof body.companyName === 'string' ? body.companyName.trim() : existing.companyName;
@@ -159,40 +166,42 @@ export function createAdminSettingsRouter(db: DatabaseSync): Router {
           : existing.bankDetails?.instructions || ''
     };
 
-    const now = new Date().toISOString();
-    db.prepare(
-      `
-      INSERT INTO company_settings (
-        id, company_name, tagline, introduction, contact_email, support_phone,
-        whatsapp_number, office_address, social_links_json, bank_details_json, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(id) DO UPDATE SET
-        company_name = excluded.company_name,
-        tagline = excluded.tagline,
-        introduction = excluded.introduction,
-        contact_email = excluded.contact_email,
-        support_phone = excluded.support_phone,
-        whatsapp_number = excluded.whatsapp_number,
-        office_address = excluded.office_address,
-        social_links_json = excluded.social_links_json,
-        bank_details_json = excluded.bank_details_json,
-        updated_at = excluded.updated_at
-    `
-    ).run(
-      'default',
-      companyName,
-      tagline,
-      introduction,
-      contactEmail,
-      supportPhone,
-      whatsappNumber,
-      officeAddress,
-      JSON.stringify(socialLinks),
-      JSON.stringify(bankDetails),
-      now
-    );
+      const now = new Date().toISOString();
+      await db.run(
+        `
+        INSERT INTO company_settings (
+          id, company_name, tagline, introduction, contact_email, support_phone,
+          whatsapp_number, office_address, social_links_json, bank_details_json, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          company_name = excluded.company_name,
+          tagline = excluded.tagline,
+          introduction = excluded.introduction,
+          contact_email = excluded.contact_email,
+          support_phone = excluded.support_phone,
+          whatsapp_number = excluded.whatsapp_number,
+          office_address = excluded.office_address,
+          social_links_json = excluded.social_links_json,
+          bank_details_json = excluded.bank_details_json,
+          updated_at = excluded.updated_at
+      `,
+        'default',
+        companyName,
+        tagline,
+        introduction,
+        contactEmail,
+        supportPhone,
+        whatsappNumber,
+        officeAddress,
+        JSON.stringify(socialLinks),
+        JSON.stringify(bankDetails),
+        now
+      );
 
-    res.json({ settings: getCompanySettings(db) });
+      res.json({ settings: await getCompanySettings(db) });
+    } catch (err) {
+      next(err);
+    }
   });
 
   return router;

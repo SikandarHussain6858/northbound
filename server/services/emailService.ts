@@ -1,4 +1,4 @@
-import type { DatabaseSync } from 'node:sqlite';
+import type { AppDatabase } from '../db.js';
 import type { Booking } from '../../src/types/booking.js';
 import type { Trip } from '../../src/types/trip.js';
 import { getCompanySettings } from '../routes/settings.js';
@@ -13,13 +13,13 @@ function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
-function buildEmailContent(
-  db: DatabaseSync,
+async function buildEmailContent(
+  db: AppDatabase,
   template: EmailTemplate,
   booking: Booking,
   trip?: Trip | null
-): { subject: string; html: string } {
-  const settings = getCompanySettings(db);
+): Promise<{ subject: string; html: string }> {
+  const settings = await getCompanySettings(db);
   const name = escapeHtml(booking.customerName);
   const ref = escapeHtml(booking.bookingReference);
   const tripTitle = escapeHtml(booking.tripTitle);
@@ -91,12 +91,12 @@ function buildEmailContent(
 }
 
 export async function sendBookingEmail(
-  db: DatabaseSync,
+  db: AppDatabase,
   template: EmailTemplate,
   booking: Booking,
   trip?: Trip | null
 ): Promise<{ status: string; provider: string; error?: string }> {
-  const { subject, html } = buildEmailContent(db, template, booking, trip);
+  const { subject, html } = await buildEmailContent(db, template, booking, trip);
   const resendKey = process.env.RESEND_API_KEY?.trim();
   const fromEmail = process.env.EMAIL_FROM?.trim() || 'Northbound by HBR <bookings@northbound.pk>';
   const now = new Date().toISOString();
@@ -136,13 +136,21 @@ export async function sendBookingEmail(
     console.log(`[EmailService:console] To=${booking.email} | Subject="${subject}"`);
   }
 
-  db.prepare(
+  await db.run(
     `
     INSERT INTO email_logs (
       booking_id, recipient_email, template, subject, status, provider, error_message, created_at
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `
-  ).run(booking.id, booking.email, template, subject, status, provider, errorMessage, now);
+  `,
+    booking.id,
+    booking.email,
+    template,
+    subject,
+    status,
+    provider,
+    errorMessage,
+    now
+  );
 
   return { status, provider, error: errorMessage ?? undefined };
 }

@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import crypto from 'node:crypto';
-import type { DatabaseSync } from 'node:sqlite';
+import type { AppDatabase } from '../db.js';
 import { createRequireAdminAuth } from '../middleware/auth.js';
 import { getLiveTripById } from '../mappers.js';
 
@@ -65,58 +65,65 @@ function escapeCsvCell(value: unknown): string {
   return str;
 }
 
-export function createPublicSubscribersRouter(db: DatabaseSync): Router {
+export function createPublicSubscribersRouter(db: AppDatabase): Router {
   const router = Router();
 
-  router.post('/', (req, res) => {
-    const body = req.body ?? {};
-    const rawEmail = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
-    const fullName = typeof body.fullName === 'string' && body.fullName.trim() ? body.fullName.trim() : 'Newsletter Subscriber';
+  router.post('/', async (req, res, next) => {
+    try {
+      const body = req.body ?? {};
+      const rawEmail = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+      const fullName = typeof body.fullName === 'string' && body.fullName.trim() ? body.fullName.trim() : 'Newsletter Subscriber';
 
-    if (!rawEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)) {
-      res.status(400).json({ error: 'Please enter a valid email address.' });
-      return;
+      if (!rawEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)) {
+        res.status(400).json({ error: 'Please enter a valid email address.' });
+        return;
+      }
+
+      const now = new Date().toISOString();
+      const existing = await db.get<CustomerRow>('SELECT * FROM customers WHERE email = ?', rawEmail);
+
+      if (existing) {
+        await db.run('UPDATE customers SET marketing_opt_in = 1, updated_at = ? WHERE id = ?', now, existing.id);
+        const updated = await db.get<CustomerRow>('SELECT * FROM customers WHERE id = ?', existing.id);
+        res.status(200).json({ subscriber: mapCustomerRow(updated!), deduplicated: true });
+        return;
+      }
+
+      const id = `cust_${crypto.randomUUID().slice(0, 12)}`;
+      await db.run(
+        `
+        INSERT INTO customers (
+          id, full_name, email, phone_number, source, marketing_opt_in,
+          trips_count, last_trip_id, last_trip_title, tags_json, created_at, updated_at
+        ) VALUES (?, ?, ?, NULL, 'newsletter', 1, 0, NULL, NULL, '[]', ?, ?)
+      `,
+        id,
+        fullName,
+        rawEmail,
+        now,
+        now
+      );
+
+      const created = await db.get<CustomerRow>('SELECT * FROM customers WHERE id = ?', id);
+      res.status(201).json({ subscriber: mapCustomerRow(created!), deduplicated: false });
+    } catch (err) {
+      next(err);
     }
-
-    const now = new Date().toISOString();
-    const existing = db.prepare('SELECT * FROM customers WHERE email = ?').get(rawEmail) as CustomerRow | undefined;
-
-    if (existing) {
-      db.prepare('UPDATE customers SET marketing_opt_in = 1, updated_at = ? WHERE id = ?').run(now, existing.id);
-      const updated = db.prepare('SELECT * FROM customers WHERE id = ?').get(existing.id) as unknown as CustomerRow;
-      res.status(200).json({ subscriber: mapCustomerRow(updated), deduplicated: true });
-      return;
-    }
-
-    const id = `cust_${crypto.randomUUID().slice(0, 12)}`;
-    db.prepare(
-      `
-      INSERT INTO customers (
-        id, full_name, email, phone_number, source, marketing_opt_in,
-        trips_count, last_trip_id, last_trip_title, tags_json, created_at, updated_at
-      ) VALUES (?, ?, ?, NULL, 'newsletter', 1, 0, NULL, NULL, '[]', ?, ?)
-    `
-    ).run(id, fullName, rawEmail, now, now);
-
-    const created = db.prepare('SELECT * FROM customers WHERE id = ?').get(id) as unknown as CustomerRow;
-    res.status(201).json({ subscriber: mapCustomerRow(created), deduplicated: false });
   });
 
   return router;
 }
 
-export function createAdminCustomersRouter(db: DatabaseSync): Router {
+export function createAdminCustomersRouter(db: AppDatabase): Router {
   const router = Router();
   router.use(createRequireAdminAuth(db));
 
-  function queryFilteredCustomers(query: Record<string, unknown>): Customer[] {
+  async function queryFilteredCustomers(query: Record<string, unknown>): Promise<Customer[]> {
     const segment = typeof query.segment === 'string' ? query.segment : 'all';
     const destination = typeof query.destination === 'string' ? query.destination.trim().toLowerCase() : '';
     const search = typeof query.search === 'string' ? query.search.trim().toLowerCase() : '';
 
-    const rows = db
-      .prepare('SELECT * FROM customers ORDER BY updated_at DESC')
-      .all() as unknown as CustomerRow[];
+    const rows = await db.all<CustomerRow>('SELECT * FROM customers ORDER BY updated_at DESC');
 
     return rows
       .map(mapCustomerRow)
@@ -137,60 +144,69 @@ export function createAdminCustomersRouter(db: DatabaseSync): Router {
       });
   }
 
-  router.get('/', (req, res) => {
-    const customers = queryFilteredCustomers(req.query as Record<string, unknown>);
-    res.json({ customers, total: customers.length });
+  router.get('/', async (req, res, next) => {
+    try {
+      const customers = await queryFilteredCustomers(req.query as Record<string, unknown>);
+      res.json({ customers, total: customers.length });
+    } catch (err) {
+      next(err);
+    }
   });
 
-  router.get('/broadcast.csv', (req, res) => {
-    const customers = queryFilteredCustomers(req.query as Record<string, unknown>).filter(
-      (c) => Boolean(c.phoneNumber)
-    );
-
-    const headers = ['Full Name', 'Phone Number', 'Email', 'Trips Count', 'Last Trip', 'Source'];
-    const lines = [headers.map(escapeCsvCell).join(',')];
-
-    for (const c of customers) {
-      lines.push(
-        [
-          c.fullName,
-          c.phoneNumber ?? '',
-          c.email,
-          c.tripsCount,
-          c.lastTripTitle ?? '',
-          c.source
-        ]
-          .map(escapeCsvCell)
-          .join(',')
+  router.get('/broadcast.csv', async (req, res, next) => {
+    try {
+      const customers = (await queryFilteredCustomers(req.query as Record<string, unknown>)).filter(
+        (c) => Boolean(c.phoneNumber)
       );
-    }
 
-    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-    res.setHeader('Content-Disposition', 'attachment; filename="whatsapp-broadcast-list.csv"');
-    res.send(lines.join('\r\n'));
+      const headers = ['Full Name', 'Phone Number', 'Email', 'Trips Count', 'Last Trip', 'Source'];
+      const lines = [headers.map(escapeCsvCell).join(',')];
+
+      for (const c of customers) {
+        lines.push(
+          [
+            c.fullName,
+            c.phoneNumber ?? '',
+            c.email,
+            c.tripsCount,
+            c.lastTripTitle ?? '',
+            c.source
+          ]
+            .map(escapeCsvCell)
+            .join(',')
+        );
+      }
+
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', 'attachment; filename="whatsapp-broadcast-list.csv"');
+      res.send(lines.join('\r\n'));
+    } catch (err) {
+      next(err);
+    }
   });
 
   return router;
 }
 
-export function createAdminCampaignsRouter(db: DatabaseSync): Router {
+export function createAdminCampaignsRouter(db: AppDatabase): Router {
   const router = Router();
   router.use(createRequireAdminAuth(db));
 
-  router.post('/trip-launch', async (req, res) => {
-    const body = req.body ?? {};
-    const tripId = typeof body.tripId === 'string' ? body.tripId.trim() : '';
-    const customMessage = typeof body.message === 'string' ? body.message.trim() : '';
+  router.post('/trip-launch', async (req, res, next) => {
+    try {
+      const body = req.body ?? {};
+      const tripId = typeof body.tripId === 'string' ? body.tripId.trim() : '';
+      const customMessage = typeof body.message === 'string' ? body.message.trim() : '';
 
-    const trip = tripId ? getLiveTripById(db, tripId) : null;
-    if (!trip) {
-      res.status(404).json({ error: 'Selected expedition not found.' });
-      return;
-    }
+      const trip = tripId ? await getLiveTripById(db, tripId) : null;
+      if (!trip) {
+        res.status(404).json({ error: 'Selected expedition not found.' });
+        return;
+      }
 
-    const recipients = db
-      .prepare('SELECT email, full_name FROM customers WHERE marketing_opt_in = 1')
-      .all() as Array<{ email: string; full_name: string }>;
+      const recipients = await db.all<{ email: string; full_name: string }>(
+        'SELECT email, full_name FROM customers WHERE marketing_opt_in = 1'
+      );
 
     const subject = `New Expedition Launch: ${trip.title} (${trip.dates})`;
     const resendKey = process.env.RESEND_API_KEY?.trim();
@@ -224,13 +240,16 @@ export function createAdminCampaignsRouter(db: DatabaseSync): Router {
       }
     }
 
-    res.json({
-      ok: true,
-      tripId: trip.id,
-      subject,
-      recipientsCount: recipients.length,
-      sentCount
-    });
+      res.json({
+        ok: true,
+        tripId: trip.id,
+        subject,
+        recipientsCount: recipients.length,
+        sentCount
+      });
+    } catch (err) {
+      next(err);
+    }
   });
 
   return router;

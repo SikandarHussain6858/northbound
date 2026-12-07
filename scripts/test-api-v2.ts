@@ -8,7 +8,7 @@ import { createApp } from '../server/index.js';
 async function run(): Promise<void> {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'northbound-test-v2-'));
   const dbPath = path.join(tempDir, 'test.sqlite');
-  const { app, db } = createApp(dbPath);
+  const { app, db } = await createApp(dbPath);
 
   const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => {
     const s = app.listen(0, '127.0.0.1', () => resolve(s));
@@ -133,7 +133,11 @@ async function run(): Promise<void> {
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     db.close();
-    fs.rmSync(tempDir, { recursive: true, force: true });
+    try {
+      fs.rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    } catch {
+      // Ignore transient Windows file lock on temp dir cleanup
+    }
   }
 }
 

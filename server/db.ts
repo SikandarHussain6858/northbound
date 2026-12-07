@@ -1,7 +1,8 @@
-import { DatabaseSync } from 'node:sqlite';
+import { createClient, type Client, type InValue, type ResultSet, type Transaction } from '@libsql/client';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import {
   SEED_TRIPS,
   SEED_BOOKINGS,
@@ -10,6 +11,62 @@ import {
   SEED_REFUNDS,
   SEED_COMPANY_SETTINGS
 } from './seedData.js';
+
+export interface DbRunResult {
+  rowsAffected: number;
+  lastInsertRowid?: bigint;
+}
+
+export interface DbExecutor {
+  get<T = Record<string, unknown>>(sql: string, ...args: InValue[]): Promise<T | undefined>;
+  all<T = Record<string, unknown>>(sql: string, ...args: InValue[]): Promise<T[]>;
+  run(sql: string, ...args: InValue[]): Promise<DbRunResult>;
+  exec(sql: string): Promise<void>;
+}
+
+export interface AppDatabase extends DbExecutor {
+  isRemote: boolean;
+  transaction<T>(fn: (tx: DbExecutor) => Promise<T>): Promise<T>;
+  close(): void;
+}
+
+function normalizeArgs(args: unknown[]): InValue[] {
+  return args.map((v) => (v === undefined ? null : (v as InValue)));
+}
+
+function rowsToObjects<T>(rs: ResultSet): T[] {
+  return rs.rows.map((row) => {
+    const obj: Record<string, unknown> = {};
+    for (let i = 0; i < rs.columns.length; i++) {
+      obj[rs.columns[i]] = row[i];
+    }
+    return obj as T;
+  });
+}
+
+function createExecutor(runner: Pick<Client | Transaction, 'execute' | 'executeMultiple'>): DbExecutor {
+  return {
+    async get<T = Record<string, unknown>>(sql: string, ...args: InValue[]): Promise<T | undefined> {
+      const rs = await runner.execute({ sql, args: normalizeArgs(args) });
+      const rows = rowsToObjects<T>(rs);
+      return rows[0];
+    },
+    async all<T = Record<string, unknown>>(sql: string, ...args: InValue[]): Promise<T[]> {
+      const rs = await runner.execute({ sql, args: normalizeArgs(args) });
+      return rowsToObjects<T>(rs);
+    },
+    async run(sql: string, ...args: InValue[]): Promise<DbRunResult> {
+      const rs = await runner.execute({ sql, args: normalizeArgs(args) });
+      return {
+        rowsAffected: rs.rowsAffected,
+        lastInsertRowid: rs.lastInsertRowid
+      };
+    },
+    async exec(sql: string): Promise<void> {
+      await runner.executeMultiple(sql);
+    }
+  };
+}
 
 export function hashPassword(password: string): string {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -27,22 +84,65 @@ export function verifyPassword(password: string, storedHash: string): boolean {
   return crypto.timingSafeEqual(actualBuf, expectedBuf);
 }
 
-export function initDatabase(dbPath?: string): DatabaseSync {
-  const targetPath =
-    dbPath || process.env.DB_PATH || path.resolve(process.cwd(), 'server', 'data', 'northbound.sqlite');
+export async function initDatabase(dbPath?: string): Promise<AppDatabase> {
+  let url: string;
+  let authToken: string | undefined;
+  let isRemote = false;
+  let isMemory = false;
 
-  if (targetPath !== ':memory:') {
-    fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+  const remoteUrl = process.env.TURSO_DATABASE_URL?.trim();
+
+  if (dbPath === ':memory:') {
+    url = ':memory:';
+    isMemory = true;
+  } else if (dbPath) {
+    const resolved = path.resolve(dbPath);
+    fs.mkdirSync(path.dirname(resolved), { recursive: true });
+    url = pathToFileURL(resolved).href;
+  } else if (remoteUrl) {
+    url = remoteUrl;
+    authToken = process.env.TURSO_AUTH_TOKEN?.trim() || undefined;
+    isRemote = true;
+  } else {
+    const localPath = path.resolve(
+      process.env.DB_PATH || path.join(process.cwd(), 'server', 'data', 'northbound.sqlite')
+    );
+    fs.mkdirSync(path.dirname(localPath), { recursive: true });
+    url = pathToFileURL(localPath).href;
   }
 
-  const db = new DatabaseSync(targetPath);
+  const client = createClient(authToken ? { url, authToken } : { url });
+  const baseExecutor = createExecutor(client);
 
-  if (targetPath !== ':memory:') {
-    db.exec('PRAGMA journal_mode = WAL;');
+  const db: AppDatabase = {
+    ...baseExecutor,
+    isRemote,
+    async transaction<T>(fn: (tx: DbExecutor) => Promise<T>): Promise<T> {
+      const tx = await client.transaction('write');
+      try {
+        const result = await fn(createExecutor(tx));
+        await tx.commit();
+        return result;
+      } catch (err) {
+        try {
+          await tx.rollback();
+        } catch {
+          // Ignore rollback error if transaction already closed
+        }
+        throw err;
+      }
+    },
+    close(): void {
+      client.close();
+    }
+  };
+
+  if (!isMemory && !isRemote) {
+    await db.run('PRAGMA journal_mode = WAL');
   }
-  db.exec('PRAGMA foreign_keys = ON;');
+  await db.run('PRAGMA foreign_keys = ON');
 
-  db.exec(`
+  await db.exec(`
     CREATE TABLE IF NOT EXISTS trips (
       id TEXT PRIMARY KEY,
       title TEXT NOT NULL,
@@ -216,6 +316,17 @@ export function initDatabase(dbPath?: string): DatabaseSync {
       updated_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS media_files (
+      id TEXT PRIMARY KEY,
+      bucket TEXT NOT NULL,
+      filename TEXT NOT NULL,
+      mime_type TEXT NOT NULL,
+      data BLOB NOT NULL,
+      size_bytes INTEGER NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_media_bucket_filename ON media_files(bucket, filename);
     CREATE INDEX IF NOT EXISTS idx_tx_booking_id ON payment_transactions(booking_id);
     CREATE INDEX IF NOT EXISTS idx_tx_trip_id ON payment_transactions(trip_id);
     CREATE INDEX IF NOT EXISTS idx_expenses_trip_id ON expenses(trip_id);
@@ -223,46 +334,42 @@ export function initDatabase(dbPath?: string): DatabaseSync {
   `);
 
   // Idempotent Phase 3 & Phase 5 column migrations
-  const tripCols = (db.prepare('PRAGMA table_info(trips)').all() as Array<{ name: string }>).map(
-    (c) => c.name
-  );
+  const tripCols = (await db.all<{ name: string }>('PRAGMA table_info(trips)')).map((c) => c.name);
   if (!tripCols.includes('whatsapp_group_link')) {
-    db.exec('ALTER TABLE trips ADD COLUMN whatsapp_group_link TEXT');
+    await db.run('ALTER TABLE trips ADD COLUMN whatsapp_group_link TEXT');
   }
   if (!tripCols.includes('is_financially_reconciled')) {
-    db.exec('ALTER TABLE trips ADD COLUMN is_financially_reconciled INTEGER NOT NULL DEFAULT 0');
+    await db.run('ALTER TABLE trips ADD COLUMN is_financially_reconciled INTEGER NOT NULL DEFAULT 0');
   }
   if (!tripCols.includes('reconciled_at')) {
-    db.exec('ALTER TABLE trips ADD COLUMN reconciled_at TEXT');
+    await db.run('ALTER TABLE trips ADD COLUMN reconciled_at TEXT');
   }
 
-  const bookingCols = (db.prepare('PRAGMA table_info(bookings)').all() as Array<{ name: string }>).map(
-    (c) => c.name
-  );
+  const bookingCols = (await db.all<{ name: string }>('PRAGMA table_info(bookings)')).map((c) => c.name);
   if (!bookingCols.includes('payment_receipt_url')) {
-    db.exec('ALTER TABLE bookings ADD COLUMN payment_receipt_url TEXT');
+    await db.run('ALTER TABLE bookings ADD COLUMN payment_receipt_url TEXT');
   }
   if (!bookingCols.includes('payment_reference')) {
-    db.exec('ALTER TABLE bookings ADD COLUMN payment_reference TEXT');
+    await db.run('ALTER TABLE bookings ADD COLUMN payment_reference TEXT');
   }
   if (!bookingCols.includes('payment_verified_at')) {
-    db.exec('ALTER TABLE bookings ADD COLUMN payment_verified_at TEXT');
+    await db.run('ALTER TABLE bookings ADD COLUMN payment_verified_at TEXT');
   }
   if (!bookingCols.includes('payment_verified_by')) {
-    db.exec('ALTER TABLE bookings ADD COLUMN payment_verified_by TEXT');
+    await db.run('ALTER TABLE bookings ADD COLUMN payment_verified_by TEXT');
   }
 
-  seedDatabase(db);
-  backfillCustomersFromBookings(db);
+  await seedDatabase(db);
+  await backfillCustomersFromBookings(db);
 
   // Idempotent photo migration: replace legacy template/Unsplash URLs on seeded trips with local /photos/
-  const updateSeededPhotos = db.prepare(`
-    UPDATE trips
-    SET image = ?, fallback_image = ?, additional_images_json = ?
-    WHERE id = ? AND (image LIKE 'https://images.unsplash.com/%' OR fallback_image LIKE '/assets/%')
-  `);
   for (const t of SEED_TRIPS) {
-    updateSeededPhotos.run(
+    await db.run(
+      `
+      UPDATE trips
+      SET image = ?, fallback_image = ?, additional_images_json = ?
+      WHERE id = ? AND (image LIKE 'https://images.unsplash.com/%' OR fallback_image LIKE '/assets/%')
+    `,
       t.image,
       t.fallbackImage ?? null,
       JSON.stringify(t.additionalImages ?? []),
@@ -273,79 +380,91 @@ export function initDatabase(dbPath?: string): DatabaseSync {
   return db;
 }
 
-function backfillCustomersFromBookings(db: DatabaseSync): void {
-  const existingCount = (db.prepare('SELECT COUNT(*) AS count FROM customers').get() as { count: number }).count;
-  if (existingCount > 0) return;
+async function backfillCustomersFromBookings(db: AppDatabase): Promise<void> {
+  const existingRow = await db.get<{ count: number }>('SELECT COUNT(*) AS count FROM customers');
+  if (Number(existingRow?.count ?? 0) > 0) return;
 
-  const rows = db
-    .prepare(
-      `
-      SELECT customer_name, email, phone_number, trip_id, trip_title, booking_date
-      FROM bookings
-      WHERE booking_status != 'Cancelled'
-      ORDER BY booking_date ASC
+  const rows = await db.all<{
+    customer_name: string;
+    email: string;
+    phone_number: string;
+    trip_id: string;
+    trip_title: string;
+    booking_date: string;
+  }>(
     `
-    )
-    .all() as Array<{
-      customer_name: string;
-      email: string;
-      phone_number: string;
-      trip_id: string;
-      trip_title: string;
-      booking_date: string;
-    }>;
+    SELECT customer_name, email, phone_number, trip_id, trip_title, booking_date
+    FROM bookings
+    WHERE booking_status != 'Cancelled'
+    ORDER BY booking_date ASC
+  `
+  );
 
   for (const row of rows) {
     const email = row.email.trim().toLowerCase();
     if (!email) continue;
     const now = row.booking_date || new Date().toISOString();
-    const existing = db.prepare('SELECT id, trips_count FROM customers WHERE email = ?').get(email) as
-      | { id: string; trips_count: number }
-      | undefined;
+    const existing = await db.get<{ id: string; trips_count: number }>(
+      'SELECT id, trips_count FROM customers WHERE email = ?',
+      email
+    );
     if (existing) {
-      db.prepare(
+      await db.run(
         `
         UPDATE customers
         SET full_name = ?, phone_number = ?, trips_count = trips_count + 1,
             last_trip_id = ?, last_trip_title = ?, updated_at = ?
         WHERE id = ?
-      `
-      ).run(row.customer_name, row.phone_number, row.trip_id, row.trip_title, now, existing.id);
+      `,
+        row.customer_name,
+        row.phone_number,
+        row.trip_id,
+        row.trip_title,
+        now,
+        existing.id
+      );
     } else {
       const id = `cust_${email.replace(/[^a-z0-9]/g, '_').slice(0, 32)}_${Date.now().toString(36)}`;
-      db.prepare(
+      await db.run(
         `
         INSERT INTO customers (
           id, full_name, email, phone_number, source, marketing_opt_in,
           trips_count, last_trip_id, last_trip_title, tags_json, created_at, updated_at
         ) VALUES (?, ?, ?, ?, 'booking', 1, 1, ?, ?, '[]', ?, ?)
-      `
-      ).run(id, row.customer_name, email, row.phone_number, row.trip_id, row.trip_title, now, now);
+      `,
+        id,
+        row.customer_name,
+        email,
+        row.phone_number,
+        row.trip_id,
+        row.trip_title,
+        now,
+        now
+      );
     }
   }
 }
 
-function seedDatabase(db: DatabaseSync): void {
-  const tripCountRow = db.prepare('SELECT COUNT(*) AS count FROM trips').get() as { count: number };
-  if (tripCountRow.count === 0) {
-    const insertTrip = db.prepare(`
-      INSERT INTO trips (
-        id, title, destination, location, season, dates, departure_date, return_date,
-        duration, price_per_person, formatted_price, group_size, total_seats,
-        badge, badge_color, image, fallback_image, additional_images_json,
-        description, highlights_json, itinerary_json, included_json, excluded_json,
-        instructions_json, custom_fields_json, status, created_at, updated_at
-      ) VALUES (
-        ?, ?, ?, ?, ?, ?, ?, ?,
-        ?, ?, ?, ?, ?,
-        ?, ?, ?, ?, ?,
-        ?, ?, ?, ?, ?,
-        ?, ?, ?, ?, ?
-      )
-    `);
-
+async function seedDatabase(db: AppDatabase): Promise<void> {
+  const tripCountRow = await db.get<{ count: number }>('SELECT COUNT(*) AS count FROM trips');
+  if (Number(tripCountRow?.count ?? 0) === 0) {
     for (const t of SEED_TRIPS) {
-      insertTrip.run(
+      await db.run(
+        `
+        INSERT INTO trips (
+          id, title, destination, location, season, dates, departure_date, return_date,
+          duration, price_per_person, formatted_price, group_size, total_seats,
+          badge, badge_color, image, fallback_image, additional_images_json,
+          description, highlights_json, itinerary_json, included_json, excluded_json,
+          instructions_json, custom_fields_json, status, created_at, updated_at
+        ) VALUES (
+          ?, ?, ?, ?, ?, ?, ?, ?,
+          ?, ?, ?, ?, ?,
+          ?, ?, ?, ?, ?,
+          ?, ?, ?, ?, ?,
+          ?, ?, ?, ?, ?
+        )
+      `,
         t.id,
         t.title,
         t.destination,
@@ -378,24 +497,18 @@ function seedDatabase(db: DatabaseSync): void {
     }
   }
 
-  const bookingCountRow = db.prepare('SELECT COUNT(*) AS count FROM bookings').get() as { count: number };
-  if (bookingCountRow.count === 0) {
-    const insertBooking = db.prepare(`
-      INSERT INTO bookings (
-        id, booking_reference, trip_id, trip_title, customer_name, phone_number, email,
-        number_of_participants, participants_json, total_booking_amount, formatted_amount,
-        booking_date, booking_status, payment_json, special_requests, custom_answers_json,
-        created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-
-    const insertAudit = db.prepare(`
-      INSERT INTO booking_audit_logs (booking_id, timestamp, action, actor, note)
-      VALUES (?, ?, ?, ?, ?)
-    `);
-
+  const bookingCountRow = await db.get<{ count: number }>('SELECT COUNT(*) AS count FROM bookings');
+  if (Number(bookingCountRow?.count ?? 0) === 0) {
     for (const b of SEED_BOOKINGS) {
-      insertBooking.run(
+      await db.run(
+        `
+        INSERT INTO bookings (
+          id, booking_reference, trip_id, trip_title, customer_name, phone_number, email,
+          number_of_participants, participants_json, total_booking_amount, formatted_amount,
+          booking_date, booking_status, payment_json, special_requests, custom_answers_json,
+          created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `,
         b.id,
         b.bookingReference,
         b.tripId,
@@ -417,33 +530,48 @@ function seedDatabase(db: DatabaseSync): void {
       );
 
       for (const log of b.auditTrail) {
-        insertAudit.run(b.id, log.timestamp, log.action, log.actor, log.note ?? null);
+        await db.run(
+          `
+          INSERT INTO booking_audit_logs (booking_id, timestamp, action, actor, note)
+          VALUES (?, ?, ?, ?, ?)
+        `,
+          b.id,
+          log.timestamp,
+          log.action,
+          log.actor,
+          log.note ?? null
+        );
       }
     }
   }
 
-  const adminCountRow = db.prepare('SELECT COUNT(*) AS count FROM admin_users').get() as { count: number };
-  if (adminCountRow.count === 0) {
+  const adminCountRow = await db.get<{ count: number }>('SELECT COUNT(*) AS count FROM admin_users');
+  if (Number(adminCountRow?.count ?? 0) === 0) {
     const adminEmail = (process.env.ADMIN_EMAIL || 'admin@northbound.pk').trim().toLowerCase();
     const adminPassword = process.env.ADMIN_PASSWORD || 'admin';
     const adminName = process.env.ADMIN_NAME || 'Expedition Director';
 
-    db.prepare(`
+    await db.run(
+      `
       INSERT INTO admin_users (id, email, password_hash, name, role)
       VALUES (?, ?, ?, ?, 'admin')
-    `).run('adm-01', adminEmail, hashPassword(adminPassword), adminName);
+    `,
+      'adm-01',
+      adminEmail,
+      hashPassword(adminPassword),
+      adminName
+    );
   }
 
-  const settingsCountRow = db.prepare('SELECT COUNT(*) AS count FROM company_settings').get() as { count: number };
-  if (settingsCountRow.count === 0) {
-    db.prepare(
+  const settingsCountRow = await db.get<{ count: number }>('SELECT COUNT(*) AS count FROM company_settings');
+  if (Number(settingsCountRow?.count ?? 0) === 0) {
+    await db.run(
       `
       INSERT INTO company_settings (
         id, company_name, tagline, introduction, contact_email, support_phone,
         whatsapp_number, office_address, social_links_json, bank_details_json, updated_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `
-    ).run(
+    `,
       'default',
       SEED_COMPANY_SETTINGS.companyName,
       SEED_COMPANY_SETTINGS.tagline,
@@ -458,20 +586,18 @@ function seedDatabase(db: DatabaseSync): void {
     );
   }
 
-  const txCountRow = db.prepare('SELECT COUNT(*) AS count FROM payment_transactions').get() as { count: number };
-  if (txCountRow.count === 0) {
-    const hasBooking = db.prepare('SELECT 1 FROM bookings WHERE id = ?');
-    const insertTx = db.prepare(
-      `
-      INSERT OR IGNORE INTO payment_transactions (
-        id, booking_id, booking_reference, customer_name, trip_id, trip_title,
-        amount, payment_date, payment_method, reference_number, notes, recorded_by, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `
-    );
+  const txCountRow = await db.get<{ count: number }>('SELECT COUNT(*) AS count FROM payment_transactions');
+  if (Number(txCountRow?.count ?? 0) === 0) {
     for (const tx of SEED_TRANSACTIONS) {
-      if (hasBooking.get(tx.bookingId)) {
-        insertTx.run(
+      const hasBooking = await db.get('SELECT 1 FROM bookings WHERE id = ?', tx.bookingId);
+      if (hasBooking) {
+        await db.run(
+          `
+          INSERT OR IGNORE INTO payment_transactions (
+            id, booking_id, booking_reference, customer_name, trip_id, trip_title,
+            amount, payment_date, payment_method, reference_number, notes, recorded_by, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `,
           tx.id,
           tx.bookingId,
           tx.bookingReference,
@@ -490,18 +616,16 @@ function seedDatabase(db: DatabaseSync): void {
     }
   }
 
-  const expCountRow = db.prepare('SELECT COUNT(*) AS count FROM expenses').get() as { count: number };
-  if (expCountRow.count === 0) {
-    const insertExp = db.prepare(
-      `
-      INSERT OR IGNORE INTO expenses (
-        id, trip_id, trip_title, category, amount, date, payment_method, is_paid,
-        description, vendor_or_recipient, receipt_attachment, recorded_by, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `
-    );
+  const expCountRow = await db.get<{ count: number }>('SELECT COUNT(*) AS count FROM expenses');
+  if (Number(expCountRow?.count ?? 0) === 0) {
     for (const exp of SEED_EXPENSES) {
-      insertExp.run(
+      await db.run(
+        `
+        INSERT OR IGNORE INTO expenses (
+          id, trip_id, trip_title, category, amount, date, payment_method, is_paid,
+          description, vendor_or_recipient, receipt_attachment, recorded_by, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `,
         exp.id,
         exp.tripId ?? null,
         exp.tripTitle ?? null,
@@ -520,21 +644,19 @@ function seedDatabase(db: DatabaseSync): void {
     }
   }
 
-  const rfdCountRow = db.prepare('SELECT COUNT(*) AS count FROM refunds').get() as { count: number };
-  if (rfdCountRow.count === 0) {
-    const hasBooking = db.prepare('SELECT 1 FROM bookings WHERE id = ?');
-    const insertRfd = db.prepare(
-      `
-      INSERT OR IGNORE INTO refunds (
-        id, booking_id, booking_reference, customer_name, trip_id, trip_title,
-        amount, reason, date, payment_method, status, transaction_reference,
-        notes, recorded_by, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `
-    );
+  const rfdCountRow = await db.get<{ count: number }>('SELECT COUNT(*) AS count FROM refunds');
+  if (Number(rfdCountRow?.count ?? 0) === 0) {
     for (const rfd of SEED_REFUNDS) {
-      if (hasBooking.get(rfd.bookingId)) {
-        insertRfd.run(
+      const hasBooking = await db.get('SELECT 1 FROM bookings WHERE id = ?', rfd.bookingId);
+      if (hasBooking) {
+        await db.run(
+          `
+          INSERT OR IGNORE INTO refunds (
+            id, booking_id, booking_reference, customer_name, trip_id, trip_title,
+            amount, reason, date, payment_method, status, transaction_reference,
+            notes, recorded_by, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `,
           rfd.id,
           rfd.bookingId,
           rfd.bookingReference,

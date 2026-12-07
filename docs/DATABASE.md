@@ -1,10 +1,10 @@
 # Database
 
 ## 1. Database Engine
-- **Database:** SQLite via Node.js 24 built-in `node:sqlite` (`DatabaseSync`)
-- **File Location:** `server/data/northbound.sqlite` (configurable via `DB_PATH`; `:memory:` in automated tests)
-- **Pragmas:** `PRAGMA journal_mode = WAL;`, `PRAGMA foreign_keys = ON;`
-- **Portability:** Standard relational SQL types (`TEXT`, `INTEGER`) designed for clean future migration to PostgreSQL.
+- **Database:** SQLite / libSQL via `@libsql/client` (supports both remote **Turso** `libsql://...` in production and local SQLite `file:` / `:memory:` in development & tests)
+- **File Location (Local):** `server/data/northbound.sqlite` (configurable via `DB_PATH`; `:memory:` in automated tests; `TURSO_DATABASE_URL` + `TURSO_AUTH_TOKEN` in production)
+- **Pragmas:** `PRAGMA journal_mode = WAL;` (local file), `PRAGMA foreign_keys = ON;`
+- **Portability:** Standard relational SQL types (`TEXT`, `INTEGER`, `BLOB`) designed for Turso & clean future migration if needed.
 
 ---
 
@@ -65,6 +65,10 @@
 #### `company_settings` *(Live — V5)*
 - **Purpose:** Editable company profile, contact details, social links, and IBFT/bank instructions (`id = 'default'`).
 - **Columns:** `id` (PK), `company_name`, `tagline`, `introduction`, `contact_email`, `support_phone`, `whatsapp_number`, `office_address`, `social_links_json`, `bank_details_json`, `updated_at`.
+
+#### `media_files` *(Live — Deployment)*
+- **Purpose:** Stores uploaded IBFT payment receipts (`bucket = 'receipts'`, private behind `requireAdminAuth`) and admin-uploaded trip images (`bucket = 'media'`, served publicly with immutable cache headers at `GET /api/media/:id`) in Turso/SQLite.
+- **Columns:** `id` (PK), `bucket`, `filename`, `mime_type`, `data` (`BLOB`), `size_bytes`, `created_at`.
 
 ---
 

@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { createApp } from '../server/index.js';
 
 async function runTests() {
-  const { app, db } = createApp(':memory:');
+  const { app, db } = await createApp(':memory:');
   const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => {
     const s = app.listen(0, '127.0.0.1', () => resolve(s));
   });

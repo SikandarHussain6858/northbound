@@ -8,7 +8,7 @@ import { createApp } from '../server/index.js';
 async function run(): Promise<void> {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'northbound-test-v3-'));
   const dbPath = path.join(tempDir, 'test.sqlite');
-  const { app, db } = createApp(dbPath);
+  const { app, db } = await createApp(dbPath);
 
   const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => {
     const s = app.listen(0, '127.0.0.1', () => resolve(s));
@@ -132,9 +132,10 @@ async function run(): Promise<void> {
 
     // Allow non-blocking email log insert to complete
     await new Promise((r) => setTimeout(r, 50));
-    const emailLogs = db
-      .prepare('SELECT template, status FROM email_logs WHERE booking_id = ?')
-      .all(bookingId) as Array<{ template: string; status: string }>;
+    const emailLogs = await db.all<{ template: string; status: string }>(
+      'SELECT template, status FROM email_logs WHERE booking_id = ?',
+      bookingId
+    );
     assert.ok(emailLogs.some((l) => l.template === 'booking_confirmed'));
     console.log('✓ 1-click Verify Payment & Confirm updated status, payment & email_logs');
 
@@ -147,11 +148,32 @@ async function run(): Promise<void> {
     assert.ok(phonesData.phones.includes('+923001234567'));
     console.log('✓ GET /api/admin/trips/:id/confirmed-phones returned formatted Pakistani numbers');
 
+    // 9. POST /api/admin/media -> GET /api/media/:id serves uploaded image from DB
+    const mediaUploadRes = await fetch(`${baseUrl}/admin/media`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        dataUrl: `data:image/png;base64,${Buffer.from('fake-png-data').toString('base64')}`,
+        filename: 'trip-cover.png'
+      })
+    });
+    assert.equal(mediaUploadRes.status, 201);
+    const mediaData = (await mediaUploadRes.json()) as { id: string; url: string };
+    assert.ok(mediaData.url.startsWith('/api/media/'));
+    const mediaGetRes = await fetch(`http://127.0.0.1:${port}${mediaData.url}`);
+    assert.equal(mediaGetRes.status, 200);
+    assert.equal(mediaGetRes.headers.get('content-type'), 'image/png');
+    console.log('✓ POST /api/admin/media & GET /api/media/:id served image from DB');
+
     console.log('\nAll Version 3 API integration tests passed!');
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     db.close();
-    fs.rmSync(tempDir, { recursive: true, force: true });
+    try {
+      fs.rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    } catch {
+      // Ignore transient Windows file lock on temp dir cleanup
+    }
     if (uploadedFilename) {
       const uploadedPath = path.resolve(process.cwd(), 'server', 'uploads', 'receipts', uploadedFilename);
       if (fs.existsSync(uploadedPath)) {

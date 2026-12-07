@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import crypto from 'node:crypto';
-import type { DatabaseSync } from 'node:sqlite';
+import type { AppDatabase, DbExecutor } from '../db.js';
 import { createRequireAdminAuth, type AuthenticatedRequest } from '../middleware/auth.js';
 import {
   getLiveTripById,
@@ -142,65 +142,54 @@ export function mapRefundRow(row: RefundRow): Refund {
   };
 }
 
-function getAllTransactions(db: DatabaseSync): PaymentTransaction[] {
-  const rows = db
-    .prepare('SELECT * FROM payment_transactions ORDER BY payment_date DESC, created_at DESC')
-    .all() as unknown as TransactionRow[];
+async function getAllTransactions(db: DbExecutor): Promise<PaymentTransaction[]> {
+  const rows = await db.all<TransactionRow>(
+    'SELECT * FROM payment_transactions ORDER BY payment_date DESC, created_at DESC'
+  );
   return rows.map(mapTransactionRow);
 }
 
-function getAllExpenses(db: DatabaseSync): Expense[] {
-  const rows = db
-    .prepare('SELECT * FROM expenses ORDER BY date DESC, created_at DESC')
-    .all() as unknown as ExpenseRow[];
+async function getAllExpenses(db: DbExecutor): Promise<Expense[]> {
+  const rows = await db.all<ExpenseRow>('SELECT * FROM expenses ORDER BY date DESC, created_at DESC');
   return rows.map(mapExpenseRow);
 }
 
-function getAllRefunds(db: DatabaseSync): Refund[] {
-  const rows = db
-    .prepare('SELECT * FROM refunds ORDER BY date DESC, created_at DESC')
-    .all() as unknown as RefundRow[];
+async function getAllRefunds(db: DbExecutor): Promise<Refund[]> {
+  const rows = await db.all<RefundRow>('SELECT * FROM refunds ORDER BY date DESC, created_at DESC');
   return rows.map(mapRefundRow);
 }
 
-export function computeTripProfitLoss(db: DatabaseSync, tripId?: string): TripProfitLoss[] {
-  const tripRows = (
-    tripId
-      ? db
-          .prepare(
-            `
-            SELECT
-              t.*,
-              COALESCE(SUM(CASE WHEN b.booking_status != 'Cancelled' THEN b.number_of_participants ELSE 0 END), 0) AS booked_seats
-            FROM trips t
-            LEFT JOIN bookings b ON b.trip_id = t.id
-            WHERE t.id = ?
-            GROUP BY t.id
-          `
-          )
-          .all(tripId)
-      : db
-          .prepare(
-            `
-            SELECT
-              t.*,
-              COALESCE(SUM(CASE WHEN b.booking_status != 'Cancelled' THEN b.number_of_participants ELSE 0 END), 0) AS booked_seats
-            FROM trips t
-            LEFT JOIN bookings b ON b.trip_id = t.id
-            GROUP BY t.id
-            ORDER BY t.departure_date ASC
-          `
-          )
-          .all()
-  ) as unknown as TripRow[];
+export async function computeTripProfitLoss(db: DbExecutor, tripId?: string): Promise<TripProfitLoss[]> {
+  const tripRows = tripId
+    ? await db.all<TripRow>(
+        `
+        SELECT
+          t.*,
+          COALESCE(SUM(CASE WHEN b.booking_status != 'Cancelled' THEN b.number_of_participants ELSE 0 END), 0) AS booked_seats
+        FROM trips t
+        LEFT JOIN bookings b ON b.trip_id = t.id
+        WHERE t.id = ?
+        GROUP BY t.id
+      `,
+        tripId
+      )
+    : await db.all<TripRow>(
+        `
+        SELECT
+          t.*,
+          COALESCE(SUM(CASE WHEN b.booking_status != 'Cancelled' THEN b.number_of_participants ELSE 0 END), 0) AS booked_seats
+        FROM trips t
+        LEFT JOIN bookings b ON b.trip_id = t.id
+        GROUP BY t.id
+        ORDER BY t.departure_date ASC
+      `
+      );
 
   const trips = tripRows.map(mapTripRow);
-  const bookingRows = db
-    .prepare("SELECT * FROM bookings WHERE booking_status != 'Cancelled'")
-    .all() as unknown as BookingRow[];
-  const transactions = getAllTransactions(db);
-  const expenses = getAllExpenses(db);
-  const completedRefunds = getAllRefunds(db).filter((r) => r.status === 'Completed');
+  const bookingRows = await db.all<BookingRow>("SELECT * FROM bookings WHERE booking_status != 'Cancelled'");
+  const transactions = await getAllTransactions(db);
+  const expenses = await getAllExpenses(db);
+  const completedRefunds = (await getAllRefunds(db)).filter((r) => r.status === 'Completed');
 
   return trips.map((trip) => {
     const tripBookings = bookingRows.filter((b) => b.trip_id === trip.id);
@@ -256,13 +245,13 @@ export function computeTripProfitLoss(db: DatabaseSync, tripId?: string): TripPr
   });
 }
 
-export function computeFinanceOverview(db: DatabaseSync): FinanceOverviewStats {
-  const transactions = getAllTransactions(db);
-  const expenses = getAllExpenses(db);
-  const refunds = getAllRefunds(db).filter((r) => r.status === 'Completed');
-  const activeBookings = db
-    .prepare("SELECT total_booking_amount FROM bookings WHERE booking_status != 'Cancelled'")
-    .all() as Array<{ total_booking_amount: number }>;
+export async function computeFinanceOverview(db: DbExecutor): Promise<FinanceOverviewStats> {
+  const transactions = await getAllTransactions(db);
+  const expenses = await getAllExpenses(db);
+  const refunds = (await getAllRefunds(db)).filter((r) => r.status === 'Completed');
+  const activeBookings = await db.all<{ total_booking_amount: number }>(
+    "SELECT total_booking_amount FROM bookings WHERE booking_status != 'Cancelled'"
+  );
 
   const totalPaymentsCollected = transactions.reduce((acc, tx) => acc + tx.amount, 0);
   const totalExpensesRecorded = expenses.reduce((acc, exp) => acc + exp.amount, 0);
@@ -333,20 +322,23 @@ export function computeFinanceOverview(db: DatabaseSync): FinanceOverviewStats {
   };
 }
 
-function recalculateBookingPayment(db: DatabaseSync, bookingId: string): void {
-  const txSumRow = db
-    .prepare('SELECT COALESCE(SUM(amount), 0) AS total FROM payment_transactions WHERE booking_id = ?')
-    .get(bookingId) as { total: number };
-  const refundSumRow = db
-    .prepare("SELECT COALESCE(SUM(amount), 0) AS total FROM refunds WHERE booking_id = ? AND status = 'Completed'")
-    .get(bookingId) as { total: number };
-  const bookingRow = db
-    .prepare('SELECT payment_json, total_booking_amount FROM bookings WHERE id = ?')
-    .get(bookingId) as { payment_json: string; total_booking_amount: number } | undefined;
+async function recalculateBookingPayment(db: DbExecutor, bookingId: string): Promise<void> {
+  const txSumRow = await db.get<{ total: number }>(
+    'SELECT COALESCE(SUM(amount), 0) AS total FROM payment_transactions WHERE booking_id = ?',
+    bookingId
+  );
+  const refundSumRow = await db.get<{ total: number }>(
+    "SELECT COALESCE(SUM(amount), 0) AS total FROM refunds WHERE booking_id = ? AND status = 'Completed'",
+    bookingId
+  );
+  const bookingRow = await db.get<{ payment_json: string; total_booking_amount: number }>(
+    'SELECT payment_json, total_booking_amount FROM bookings WHERE id = ?',
+    bookingId
+  );
 
   if (!bookingRow) return;
 
-  const netPaid = Math.max(0, Number(txSumRow.total) - Number(refundSumRow.total));
+  const netPaid = Math.max(0, Number(txSumRow?.total ?? 0) - Number(refundSumRow?.total ?? 0));
   let paymentObj: Record<string, unknown> = {};
   try {
     paymentObj = JSON.parse(bookingRow.payment_json || '{}') as Record<string, unknown>;
@@ -355,90 +347,105 @@ function recalculateBookingPayment(db: DatabaseSync, bookingId: string): void {
   }
   paymentObj.amountReceived = netPaid;
   paymentObj.status = netPaid > 0 ? 'Paid' : 'Unpaid';
-  db.prepare('UPDATE bookings SET payment_json = ? WHERE id = ?').run(
-    JSON.stringify(paymentObj),
-    bookingId
-  );
+  await db.run('UPDATE bookings SET payment_json = ? WHERE id = ?', JSON.stringify(paymentObj), bookingId);
 }
 
-export function createAdminFinanceRouter(db: DatabaseSync): Router {
+export function createAdminFinanceRouter(db: AppDatabase): Router {
   const router = Router();
   router.use(createRequireAdminAuth(db));
 
-  router.get('/overview', (_req, res) => {
-    res.json({
-      overview: computeFinanceOverview(db),
-      tripProfitLoss: computeTripProfitLoss(db),
-      transactions: getAllTransactions(db),
-      expenses: getAllExpenses(db),
-      refunds: getAllRefunds(db)
-    });
-  });
-
-  router.get('/trips/:id', (req, res) => {
-    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-    const trip = getLiveTripById(db, id);
-    if (!trip) {
-      res.status(404).json({ error: 'Expedition not found.' });
-      return;
+  router.get('/overview', async (_req, res, next) => {
+    try {
+      res.json({
+        overview: await computeFinanceOverview(db),
+        tripProfitLoss: await computeTripProfitLoss(db),
+        transactions: await getAllTransactions(db),
+        expenses: await getAllExpenses(db),
+        refunds: await getAllRefunds(db)
+      });
+    } catch (err) {
+      next(err);
     }
-
-    const bookingRows = db
-      .prepare('SELECT * FROM bookings WHERE trip_id = ? ORDER BY booking_date DESC')
-      .all(id) as unknown as BookingRow[];
-    const bookings = bookingRows.map((r) => mapBookingRow(db, r));
-    const bookingIds = new Set(bookings.map((b) => b.id));
-
-    const transactions = getAllTransactions(db).filter((tx) => bookingIds.has(tx.bookingId));
-    const expenses = getAllExpenses(db).filter((e) => e.tripId === id);
-    const refunds = getAllRefunds(db).filter((r) => r.tripId === id);
-    const profitLoss = computeTripProfitLoss(db, id)[0];
-
-    res.json({
-      trip,
-      profitLoss,
-      bookings,
-      transactions,
-      expenses,
-      refunds
-    });
   });
 
-  router.patch('/trips/:id/reconcile', (req, res) => {
-    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-    const trip = getLiveTripById(db, id);
-    if (!trip) {
-      res.status(404).json({ error: 'Expedition not found.' });
-      return;
+  router.get('/trips/:id', async (req, res, next) => {
+    try {
+      const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+      const trip = await getLiveTripById(db, id);
+      if (!trip) {
+        res.status(404).json({ error: 'Expedition not found.' });
+        return;
+      }
+
+      const bookingRows = await db.all<BookingRow>(
+        'SELECT * FROM bookings WHERE trip_id = ? ORDER BY booking_date DESC',
+        id
+      );
+      const bookings = await Promise.all(bookingRows.map((r) => mapBookingRow(db, r)));
+      const bookingIds = new Set(bookings.map((b) => b.id));
+
+      const transactions = (await getAllTransactions(db)).filter((tx) => bookingIds.has(tx.bookingId));
+      const expenses = (await getAllExpenses(db)).filter((e) => e.tripId === id);
+      const refunds = (await getAllRefunds(db)).filter((r) => r.tripId === id);
+      const profitLoss = (await computeTripProfitLoss(db, id))[0];
+
+      res.json({
+        trip,
+        profitLoss,
+        bookings,
+        transactions,
+        expenses,
+        refunds
+      });
+    } catch (err) {
+      next(err);
     }
-
-    const next = !(trip.isFinanciallyReconciled ?? false);
-    const reconciledAt = next ? new Date().toISOString() : null;
-    db.prepare('UPDATE trips SET is_financially_reconciled = ?, reconciled_at = ?, updated_at = ? WHERE id = ?').run(
-      next ? 1 : 0,
-      reconciledAt,
-      new Date().toISOString(),
-      id
-    );
-
-    res.json({
-      trip: getLiveTripById(db, id),
-      isFinanciallyReconciled: next
-    });
   });
 
-  router.get('/transactions', (req, res) => {
-    const tripId = typeof req.query.tripId === 'string' ? req.query.tripId : '';
-    const bookingId = typeof req.query.bookingId === 'string' ? req.query.bookingId : '';
-    const transactions = getAllTransactions(db).filter((tx) => {
-      if (tripId && tx.tripId !== tripId) return false;
-      if (bookingId && tx.bookingId !== bookingId) return false;
-      return true;
-    });
-    res.json({ transactions });
+  router.patch('/trips/:id/reconcile', async (req, res, next) => {
+    try {
+      const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+      const trip = await getLiveTripById(db, id);
+      if (!trip) {
+        res.status(404).json({ error: 'Expedition not found.' });
+        return;
+      }
+
+      const nextVal = !(trip.isFinanciallyReconciled ?? false);
+      const reconciledAt = nextVal ? new Date().toISOString() : null;
+      await db.run(
+        'UPDATE trips SET is_financially_reconciled = ?, reconciled_at = ?, updated_at = ? WHERE id = ?',
+        nextVal ? 1 : 0,
+        reconciledAt,
+        new Date().toISOString(),
+        id
+      );
+
+      res.json({
+        trip: await getLiveTripById(db, id),
+        isFinanciallyReconciled: nextVal
+      });
+    } catch (err) {
+      next(err);
+    }
   });
 
-  router.post('/transactions', (req: AuthenticatedRequest, res, next) => {
+  router.get('/transactions', async (req, res, next) => {
+    try {
+      const tripId = typeof req.query.tripId === 'string' ? req.query.tripId : '';
+      const bookingId = typeof req.query.bookingId === 'string' ? req.query.bookingId : '';
+      const transactions = (await getAllTransactions(db)).filter((tx) => {
+        if (tripId && tx.tripId !== tripId) return false;
+        if (bookingId && tx.bookingId !== bookingId) return false;
+        return true;
+      });
+      res.json({ transactions });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/transactions', async (req: AuthenticatedRequest, res, next) => {
     const body = req.body ?? {};
     const bookingId = typeof body.bookingId === 'string' ? body.bookingId.trim() : '';
     const amount = Number(body.amount);
@@ -464,16 +471,11 @@ export function createAdminFinanceRouter(db: DatabaseSync): Router {
     }
 
     try {
-      db.exec('BEGIN IMMEDIATE');
-      try {
-        const bookingRow = db
-          .prepare('SELECT * FROM bookings WHERE id = ?')
-          .get(bookingId) as BookingRow | undefined;
+      const outcome = await db.transaction(async (tx) => {
+        const bookingRow = await tx.get<BookingRow>('SELECT * FROM bookings WHERE id = ?', bookingId);
 
         if (!bookingRow) {
-          db.exec('ROLLBACK');
-          res.status(404).json({ error: 'Associated booking not found.' });
-          return;
+          return { status: 404 as const, error: 'Associated booking not found.' };
         }
 
         let currentPayment: Record<string, unknown> = {};
@@ -487,25 +489,23 @@ export function createAdminFinanceRouter(db: DatabaseSync): Router {
         const remainingBalance = Math.max(0, bookingRow.total_booking_amount - currentReceived);
 
         if (amount > remainingBalance) {
-          db.exec('ROLLBACK');
-          res.status(400).json({
+          return {
+            status: 400 as const,
             error: `Payment amount of PKR ${amount.toLocaleString()} exceeds remaining balance of PKR ${remainingBalance.toLocaleString()}.`
-          });
-          return;
+          };
         }
 
         const now = new Date().toISOString();
         const actor = req.adminUser?.name || req.adminUser?.email || 'Admin';
         const txId = `tx-${Date.now()}-${crypto.randomUUID().slice(0, 6)}`;
 
-        db.prepare(
+        await tx.run(
           `
           INSERT INTO payment_transactions (
             id, booking_id, booking_reference, customer_name, trip_id, trip_title,
             amount, payment_date, payment_method, reference_number, notes, recorded_by, created_at
           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `
-        ).run(
+        `,
           txId,
           bookingRow.id,
           bookingRow.booking_reference,
@@ -537,18 +537,18 @@ export function createAdminFinanceRouter(db: DatabaseSync): Router {
             : `Partial payment received (Remaining: PKR ${Math.max(0, bookingRow.total_booking_amount - newReceived).toLocaleString()})`
         };
 
-        db.prepare('UPDATE bookings SET payment_json = ?, updated_at = ? WHERE id = ?').run(
+        await tx.run(
+          'UPDATE bookings SET payment_json = ?, updated_at = ? WHERE id = ?',
           JSON.stringify(updatedPayment),
           now,
           bookingRow.id
         );
 
-        db.prepare(
+        await tx.run(
           `
           INSERT INTO booking_audit_logs (booking_id, timestamp, action, actor, note)
           VALUES (?, ?, ?, ?, ?)
-        `
-        ).run(
+        `,
           bookingRow.id,
           now,
           `Payment Recorded: PKR ${Math.round(amount).toLocaleString()}`,
@@ -556,50 +556,47 @@ export function createAdminFinanceRouter(db: DatabaseSync): Router {
           `Method: ${paymentMethod}${referenceNumber ? ` · Ref: ${referenceNumber}` : ''} · Remaining: PKR ${Math.max(0, bookingRow.total_booking_amount - newReceived).toLocaleString()}`
         );
 
-        db.exec('COMMIT');
+        return { status: 201 as const, txId, bookingId: bookingRow.id };
+      });
 
-        const txRow = db
-          .prepare('SELECT * FROM payment_transactions WHERE id = ?')
-          .get(txId) as unknown as TransactionRow;
-        const updatedBookingRow = db
-          .prepare('SELECT * FROM bookings WHERE id = ?')
-          .get(bookingRow.id) as unknown as BookingRow;
-
-        res.status(201).json({
-          transaction: mapTransactionRow(txRow),
-          booking: mapBookingRow(db, updatedBookingRow)
-        });
-      } catch (innerErr) {
-        db.exec('ROLLBACK');
-        throw innerErr;
+      if (outcome.status !== 201) {
+        res.status(outcome.status).json({ error: outcome.error });
+        return;
       }
+
+      const txRow = await db.get<TransactionRow>(
+        'SELECT * FROM payment_transactions WHERE id = ?',
+        outcome.txId
+      );
+      const updatedBookingRow = await db.get<BookingRow>(
+        'SELECT * FROM bookings WHERE id = ?',
+        outcome.bookingId
+      );
+
+      res.status(201).json({
+        transaction: mapTransactionRow(txRow!),
+        booking: await mapBookingRow(db, updatedBookingRow!)
+      });
     } catch (err) {
       next(err);
     }
   });
 
-  router.delete('/transactions/:id', (req, res, next) => {
-    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-    const existing = db
-      .prepare('SELECT * FROM payment_transactions WHERE id = ?')
-      .get(id) as TransactionRow | undefined;
-
-    if (!existing) {
-      res.status(404).json({ error: 'Transaction not found.' });
-      return;
-    }
-
+  router.delete('/transactions/:id', async (req, res, next) => {
     try {
-      db.exec('BEGIN IMMEDIATE');
-      try {
-        db.prepare('DELETE FROM payment_transactions WHERE id = ?').run(id);
-        recalculateBookingPayment(db, existing.booking_id);
-        db.exec('COMMIT');
-        res.json({ deleted: true, id });
-      } catch (innerErr) {
-        db.exec('ROLLBACK');
-        throw innerErr;
+      const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+      const existing = await db.get<TransactionRow>('SELECT * FROM payment_transactions WHERE id = ?', id);
+
+      if (!existing) {
+        res.status(404).json({ error: 'Transaction not found.' });
+        return;
       }
+
+      await db.transaction(async (tx) => {
+        await tx.run('DELETE FROM payment_transactions WHERE id = ?', id);
+        await recalculateBookingPayment(tx, existing.booking_id);
+      });
+      res.json({ deleted: true, id });
     } catch (err) {
       next(err);
     }
@@ -608,203 +605,221 @@ export function createAdminFinanceRouter(db: DatabaseSync): Router {
   return router;
 }
 
-export function createAdminExpensesRouter(db: DatabaseSync): Router {
+export function createAdminExpensesRouter(db: AppDatabase): Router {
   const router = Router();
   router.use(createRequireAdminAuth(db));
 
-  router.get('/', (req, res) => {
-    const tripId = typeof req.query.tripId === 'string' ? req.query.tripId : '';
-    const category = typeof req.query.category === 'string' ? req.query.category : '';
-    const isPaidParam = typeof req.query.isPaid === 'string' ? req.query.isPaid : '';
+  router.get('/', async (req, res, next) => {
+    try {
+      const tripId = typeof req.query.tripId === 'string' ? req.query.tripId : '';
+      const category = typeof req.query.category === 'string' ? req.query.category : '';
+      const isPaidParam = typeof req.query.isPaid === 'string' ? req.query.isPaid : '';
 
-    const expenses = getAllExpenses(db).filter((exp) => {
-      if (tripId && exp.tripId !== tripId) return false;
-      if (category && exp.category !== category) return false;
-      if (isPaidParam === 'true' && !exp.isPaid) return false;
-      if (isPaidParam === 'false' && exp.isPaid) return false;
-      return true;
-    });
-    res.json({ expenses });
+      const expenses = (await getAllExpenses(db)).filter((exp) => {
+        if (tripId && exp.tripId !== tripId) return false;
+        if (category && exp.category !== category) return false;
+        if (isPaidParam === 'true' && !exp.isPaid) return false;
+        if (isPaidParam === 'false' && exp.isPaid) return false;
+        return true;
+      });
+      res.json({ expenses });
+    } catch (err) {
+      next(err);
+    }
   });
 
-  router.post('/', (req: AuthenticatedRequest, res) => {
-    const body = req.body ?? {};
-    const category = VALID_CATEGORIES.includes(body.category)
-      ? (body.category as ExpenseCategory)
-      : 'Miscellaneous';
-    const amount = Number(body.amount);
-    const date =
-      typeof body.date === 'string' && body.date.trim()
-        ? body.date.trim()
-        : new Date().toISOString().split('T')[0];
-    const description = typeof body.description === 'string' ? body.description.trim() : '';
-    const paymentMethod =
-      typeof body.paymentMethod === 'string' && body.paymentMethod.trim()
-        ? body.paymentMethod.trim()
-        : 'Cash';
-    const isPaid = body.isPaid === undefined ? true : Boolean(body.isPaid);
-    const tripId = typeof body.tripId === 'string' && body.tripId.trim() ? body.tripId.trim() : null;
-    const vendorOrRecipient =
-      typeof body.vendorOrRecipient === 'string' ? body.vendorOrRecipient.trim() : '';
-    const receiptAttachment =
-      typeof body.receiptAttachment === 'string' ? body.receiptAttachment.trim() : '';
+  router.post('/', async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const body = req.body ?? {};
+      const category = VALID_CATEGORIES.includes(body.category)
+        ? (body.category as ExpenseCategory)
+        : 'Miscellaneous';
+      const amount = Number(body.amount);
+      const date =
+        typeof body.date === 'string' && body.date.trim()
+          ? body.date.trim()
+          : new Date().toISOString().split('T')[0];
+      const description = typeof body.description === 'string' ? body.description.trim() : '';
+      const paymentMethod =
+        typeof body.paymentMethod === 'string' && body.paymentMethod.trim()
+          ? body.paymentMethod.trim()
+          : 'Cash';
+      const isPaid = body.isPaid === undefined ? true : Boolean(body.isPaid);
+      const tripId = typeof body.tripId === 'string' && body.tripId.trim() ? body.tripId.trim() : null;
+      const vendorOrRecipient =
+        typeof body.vendorOrRecipient === 'string' ? body.vendorOrRecipient.trim() : '';
+      const receiptAttachment =
+        typeof body.receiptAttachment === 'string' ? body.receiptAttachment.trim() : '';
 
-    if (!Number.isFinite(amount) || amount <= 0) {
-      res.status(400).json({ error: 'Expense amount must be greater than zero.' });
-      return;
+      if (!Number.isFinite(amount) || amount <= 0) {
+        res.status(400).json({ error: 'Expense amount must be greater than zero.' });
+        return;
+      }
+      if (!description) {
+        res.status(400).json({ error: 'Expense description is required.' });
+        return;
+      }
+
+      let tripTitle: string | null = null;
+      if (tripId) {
+        const trip = await getLiveTripById(db, tripId);
+        tripTitle = trip ? trip.title : typeof body.tripTitle === 'string' ? body.tripTitle : null;
+      }
+
+      const now = new Date().toISOString();
+      const id = `exp-${Date.now()}-${crypto.randomUUID().slice(0, 6)}`;
+      const actor = req.adminUser?.name || req.adminUser?.email || 'Admin';
+
+      await db.run(
+        `
+        INSERT INTO expenses (
+          id, trip_id, trip_title, category, amount, date, payment_method, is_paid,
+          description, vendor_or_recipient, receipt_attachment, recorded_by, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `,
+        id,
+        tripId,
+        tripTitle,
+        category,
+        Math.round(amount),
+        date,
+        paymentMethod,
+        isPaid ? 1 : 0,
+        description,
+        vendorOrRecipient || null,
+        receiptAttachment || null,
+        actor,
+        now,
+        now
+      );
+
+      const row = await db.get<ExpenseRow>('SELECT * FROM expenses WHERE id = ?', id);
+      res.status(201).json({ expense: mapExpenseRow(row!) });
+    } catch (err) {
+      next(err);
     }
-    if (!description) {
-      res.status(400).json({ error: 'Expense description is required.' });
-      return;
-    }
-
-    let tripTitle: string | null = null;
-    if (tripId) {
-      const trip = getLiveTripById(db, tripId);
-      tripTitle = trip ? trip.title : typeof body.tripTitle === 'string' ? body.tripTitle : null;
-    }
-
-    const now = new Date().toISOString();
-    const id = `exp-${Date.now()}-${crypto.randomUUID().slice(0, 6)}`;
-    const actor = req.adminUser?.name || req.adminUser?.email || 'Admin';
-
-    db.prepare(
-      `
-      INSERT INTO expenses (
-        id, trip_id, trip_title, category, amount, date, payment_method, is_paid,
-        description, vendor_or_recipient, receipt_attachment, recorded_by, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `
-    ).run(
-      id,
-      tripId,
-      tripTitle,
-      category,
-      Math.round(amount),
-      date,
-      paymentMethod,
-      isPaid ? 1 : 0,
-      description,
-      vendorOrRecipient || null,
-      receiptAttachment || null,
-      actor,
-      now,
-      now
-    );
-
-    const row = db.prepare('SELECT * FROM expenses WHERE id = ?').get(id) as unknown as ExpenseRow;
-    res.status(201).json({ expense: mapExpenseRow(row) });
   });
 
-  router.put('/:id', (req, res) => {
-    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-    const existing = db.prepare('SELECT * FROM expenses WHERE id = ?').get(id) as ExpenseRow | undefined;
-    if (!existing) {
-      res.status(404).json({ error: 'Expense record not found.' });
-      return;
+  router.put('/:id', async (req, res, next) => {
+    try {
+      const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+      const existing = await db.get<ExpenseRow>('SELECT * FROM expenses WHERE id = ?', id);
+      if (!existing) {
+        res.status(404).json({ error: 'Expense record not found.' });
+        return;
+      }
+
+      const body = req.body ?? {};
+      const category = VALID_CATEGORIES.includes(body.category)
+        ? (body.category as ExpenseCategory)
+        : (existing.category as ExpenseCategory);
+      const amount = body.amount !== undefined ? Number(body.amount) : existing.amount;
+      const date = typeof body.date === 'string' && body.date.trim() ? body.date.trim() : existing.date;
+      const description =
+        typeof body.description === 'string' ? body.description.trim() : existing.description;
+      const paymentMethod =
+        typeof body.paymentMethod === 'string' && body.paymentMethod.trim()
+          ? body.paymentMethod.trim()
+          : existing.payment_method;
+      const isPaid = body.isPaid !== undefined ? Boolean(body.isPaid) : existing.is_paid === 1;
+      const tripId =
+        body.tripId !== undefined
+          ? typeof body.tripId === 'string' && body.tripId.trim()
+            ? body.tripId.trim()
+            : null
+          : existing.trip_id;
+      const vendorOrRecipient =
+        body.vendorOrRecipient !== undefined
+          ? typeof body.vendorOrRecipient === 'string' && body.vendorOrRecipient.trim()
+            ? body.vendorOrRecipient.trim()
+            : null
+          : existing.vendor_or_recipient;
+      const receiptAttachment =
+        body.receiptAttachment !== undefined
+          ? typeof body.receiptAttachment === 'string' && body.receiptAttachment.trim()
+            ? body.receiptAttachment.trim()
+            : null
+          : existing.receipt_attachment;
+
+      if (!Number.isFinite(amount) || amount <= 0 || !description) {
+        res.status(400).json({ error: 'Valid expense amount and description are required.' });
+        return;
+      }
+
+      let tripTitle: string | null = null;
+      if (tripId) {
+        const trip = await getLiveTripById(db, tripId);
+        tripTitle = trip ? trip.title : existing.trip_title;
+      }
+
+      const now = new Date().toISOString();
+      await db.run(
+        `
+        UPDATE expenses SET
+          trip_id = ?, trip_title = ?, category = ?, amount = ?, date = ?,
+          payment_method = ?, is_paid = ?, description = ?, vendor_or_recipient = ?,
+          receipt_attachment = ?, updated_at = ?
+        WHERE id = ?
+      `,
+        tripId,
+        tripTitle,
+        category,
+        Math.round(amount),
+        date,
+        paymentMethod,
+        isPaid ? 1 : 0,
+        description,
+        vendorOrRecipient,
+        receiptAttachment,
+        now,
+        id
+      );
+
+      const updated = await db.get<ExpenseRow>('SELECT * FROM expenses WHERE id = ?', id);
+      res.json({ expense: mapExpenseRow(updated!) });
+    } catch (err) {
+      next(err);
     }
-
-    const body = req.body ?? {};
-    const category = VALID_CATEGORIES.includes(body.category)
-      ? (body.category as ExpenseCategory)
-      : (existing.category as ExpenseCategory);
-    const amount = body.amount !== undefined ? Number(body.amount) : existing.amount;
-    const date = typeof body.date === 'string' && body.date.trim() ? body.date.trim() : existing.date;
-    const description =
-      typeof body.description === 'string' ? body.description.trim() : existing.description;
-    const paymentMethod =
-      typeof body.paymentMethod === 'string' && body.paymentMethod.trim()
-        ? body.paymentMethod.trim()
-        : existing.payment_method;
-    const isPaid = body.isPaid !== undefined ? Boolean(body.isPaid) : existing.is_paid === 1;
-    const tripId =
-      body.tripId !== undefined
-        ? typeof body.tripId === 'string' && body.tripId.trim()
-          ? body.tripId.trim()
-          : null
-        : existing.trip_id;
-    const vendorOrRecipient =
-      body.vendorOrRecipient !== undefined
-        ? typeof body.vendorOrRecipient === 'string' && body.vendorOrRecipient.trim()
-          ? body.vendorOrRecipient.trim()
-          : null
-        : existing.vendor_or_recipient;
-    const receiptAttachment =
-      body.receiptAttachment !== undefined
-        ? typeof body.receiptAttachment === 'string' && body.receiptAttachment.trim()
-          ? body.receiptAttachment.trim()
-          : null
-        : existing.receipt_attachment;
-
-    if (!Number.isFinite(amount) || amount <= 0 || !description) {
-      res.status(400).json({ error: 'Valid expense amount and description are required.' });
-      return;
-    }
-
-    let tripTitle: string | null = null;
-    if (tripId) {
-      const trip = getLiveTripById(db, tripId);
-      tripTitle = trip ? trip.title : existing.trip_title;
-    }
-
-    const now = new Date().toISOString();
-    db.prepare(
-      `
-      UPDATE expenses SET
-        trip_id = ?, trip_title = ?, category = ?, amount = ?, date = ?,
-        payment_method = ?, is_paid = ?, description = ?, vendor_or_recipient = ?,
-        receipt_attachment = ?, updated_at = ?
-      WHERE id = ?
-    `
-    ).run(
-      tripId,
-      tripTitle,
-      category,
-      Math.round(amount),
-      date,
-      paymentMethod,
-      isPaid ? 1 : 0,
-      description,
-      vendorOrRecipient,
-      receiptAttachment,
-      now,
-      id
-    );
-
-    const updated = db.prepare('SELECT * FROM expenses WHERE id = ?').get(id) as unknown as ExpenseRow;
-    res.json({ expense: mapExpenseRow(updated) });
   });
 
-  router.delete('/:id', (req, res) => {
-    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-    const existing = db.prepare('SELECT id FROM expenses WHERE id = ?').get(id);
-    if (!existing) {
-      res.status(404).json({ error: 'Expense record not found.' });
-      return;
+  router.delete('/:id', async (req, res, next) => {
+    try {
+      const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+      const existing = await db.get('SELECT id FROM expenses WHERE id = ?', id);
+      if (!existing) {
+        res.status(404).json({ error: 'Expense record not found.' });
+        return;
+      }
+      await db.run('DELETE FROM expenses WHERE id = ?', id);
+      res.json({ deleted: true, id });
+    } catch (err) {
+      next(err);
     }
-    db.prepare('DELETE FROM expenses WHERE id = ?').run(id);
-    res.json({ deleted: true, id });
   });
 
   return router;
 }
 
-export function createAdminRefundsRouter(db: DatabaseSync): Router {
+export function createAdminRefundsRouter(db: AppDatabase): Router {
   const router = Router();
   router.use(createRequireAdminAuth(db));
 
-  router.get('/', (req, res) => {
-    const tripId = typeof req.query.tripId === 'string' ? req.query.tripId : '';
-    const bookingId = typeof req.query.bookingId === 'string' ? req.query.bookingId : '';
-    const refunds = getAllRefunds(db).filter((r) => {
-      if (tripId && r.tripId !== tripId) return false;
-      if (bookingId && r.bookingId !== bookingId) return false;
-      return true;
-    });
-    res.json({ refunds });
+  router.get('/', async (req, res, next) => {
+    try {
+      const tripId = typeof req.query.tripId === 'string' ? req.query.tripId : '';
+      const bookingId = typeof req.query.bookingId === 'string' ? req.query.bookingId : '';
+      const refunds = (await getAllRefunds(db)).filter((r) => {
+        if (tripId && r.tripId !== tripId) return false;
+        if (bookingId && r.bookingId !== bookingId) return false;
+        return true;
+      });
+      res.json({ refunds });
+    } catch (err) {
+      next(err);
+    }
   });
 
-  router.post('/', (req: AuthenticatedRequest, res, next) => {
+  router.post('/', async (req: AuthenticatedRequest, res, next) => {
     const body = req.body ?? {};
     const bookingId = typeof body.bookingId === 'string' ? body.bookingId.trim() : '';
     const amount = Number(body.amount);
@@ -838,16 +853,11 @@ export function createAdminRefundsRouter(db: DatabaseSync): Router {
     }
 
     try {
-      db.exec('BEGIN IMMEDIATE');
-      try {
-        const bookingRow = db
-          .prepare('SELECT * FROM bookings WHERE id = ?')
-          .get(bookingId) as BookingRow | undefined;
+      const outcome = await db.transaction(async (tx) => {
+        const bookingRow = await tx.get<BookingRow>('SELECT * FROM bookings WHERE id = ?', bookingId);
 
         if (!bookingRow) {
-          db.exec('ROLLBACK');
-          res.status(404).json({ error: 'Associated booking not found.' });
-          return;
+          return { status: 404 as const, error: 'Associated booking not found.' };
         }
 
         let currentPayment: Record<string, unknown> = {};
@@ -859,26 +869,24 @@ export function createAdminRefundsRouter(db: DatabaseSync): Router {
         const currentReceived = Number(currentPayment.amountReceived ?? 0);
 
         if (amount > currentReceived) {
-          db.exec('ROLLBACK');
-          res.status(400).json({
+          return {
+            status: 400 as const,
             error: `Refund amount of PKR ${amount.toLocaleString()} cannot exceed total payments received of PKR ${currentReceived.toLocaleString()}.`
-          });
-          return;
+          };
         }
 
         const now = new Date().toISOString();
         const actor = req.adminUser?.name || req.adminUser?.email || 'Admin';
         const refundId = `rfd-${Date.now()}-${crypto.randomUUID().slice(0, 6)}`;
 
-        db.prepare(
+        await tx.run(
           `
           INSERT INTO refunds (
             id, booking_id, booking_reference, customer_name, trip_id, trip_title,
             amount, reason, date, payment_method, status, transaction_reference,
             notes, recorded_by, created_at
           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `
-        ).run(
+        `,
           refundId,
           bookingRow.id,
           bookingRow.booking_reference,
@@ -905,18 +913,18 @@ export function createAdminRefundsRouter(db: DatabaseSync): Router {
             notes: `Refund of PKR ${Math.round(amount).toLocaleString()} processed (${reason})`
           };
 
-          db.prepare('UPDATE bookings SET payment_json = ?, updated_at = ? WHERE id = ?').run(
+          await tx.run(
+            'UPDATE bookings SET payment_json = ?, updated_at = ? WHERE id = ?',
             JSON.stringify(updatedPayment),
             now,
             bookingRow.id
           );
 
-          db.prepare(
+          await tx.run(
             `
             INSERT INTO booking_audit_logs (booking_id, timestamp, action, actor, note)
             VALUES (?, ?, ?, ?, ?)
-          `
-          ).run(
+          `,
             bookingRow.id,
             now,
             `Refund Issued: PKR ${Math.round(amount).toLocaleString()}`,
@@ -925,47 +933,43 @@ export function createAdminRefundsRouter(db: DatabaseSync): Router {
           );
         }
 
-        db.exec('COMMIT');
+        return { status: 201 as const, refundId, bookingId: bookingRow.id };
+      });
 
-        const refundRow = db
-          .prepare('SELECT * FROM refunds WHERE id = ?')
-          .get(refundId) as unknown as RefundRow;
-        const updatedBookingRow = db
-          .prepare('SELECT * FROM bookings WHERE id = ?')
-          .get(bookingRow.id) as unknown as BookingRow;
-
-        res.status(201).json({
-          refund: mapRefundRow(refundRow),
-          booking: mapBookingRow(db, updatedBookingRow)
-        });
-      } catch (innerErr) {
-        db.exec('ROLLBACK');
-        throw innerErr;
+      if (outcome.status !== 201) {
+        res.status(outcome.status).json({ error: outcome.error });
+        return;
       }
+
+      const refundRow = await db.get<RefundRow>('SELECT * FROM refunds WHERE id = ?', outcome.refundId);
+      const updatedBookingRow = await db.get<BookingRow>(
+        'SELECT * FROM bookings WHERE id = ?',
+        outcome.bookingId
+      );
+
+      res.status(201).json({
+        refund: mapRefundRow(refundRow!),
+        booking: await mapBookingRow(db, updatedBookingRow!)
+      });
     } catch (err) {
       next(err);
     }
   });
 
-  router.delete('/:id', (req, res, next) => {
-    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-    const existing = db.prepare('SELECT * FROM refunds WHERE id = ?').get(id) as RefundRow | undefined;
-    if (!existing) {
-      res.status(404).json({ error: 'Refund record not found.' });
-      return;
-    }
-
+  router.delete('/:id', async (req, res, next) => {
     try {
-      db.exec('BEGIN IMMEDIATE');
-      try {
-        db.prepare('DELETE FROM refunds WHERE id = ?').run(id);
-        recalculateBookingPayment(db, existing.booking_id);
-        db.exec('COMMIT');
-        res.json({ deleted: true, id });
-      } catch (innerErr) {
-        db.exec('ROLLBACK');
-        throw innerErr;
+      const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+      const existing = await db.get<RefundRow>('SELECT * FROM refunds WHERE id = ?', id);
+      if (!existing) {
+        res.status(404).json({ error: 'Refund record not found.' });
+        return;
       }
+
+      await db.transaction(async (tx) => {
+        await tx.run('DELETE FROM refunds WHERE id = ?', id);
+        await recalculateBookingPayment(tx, existing.booking_id);
+      });
+      res.json({ deleted: true, id });
     } catch (err) {
       next(err);
     }

@@ -1,4 +1,4 @@
-import type { DatabaseSync } from 'node:sqlite';
+import type { DbExecutor } from './db.js';
 import type { Trip } from '../src/types/trip.js';
 import type { Booking, BookingAuditLog } from '../src/types/booking.js';
 
@@ -105,10 +105,9 @@ export function mapTripRow(row: TripRow): Trip {
   };
 }
 
-export function getLiveTripById(db: DatabaseSync, tripId: string): Trip | null {
-  const row = db
-    .prepare(
-      `
+export async function getLiveTripById(db: DbExecutor, tripId: string): Promise<Trip | null> {
+  const row = await db.get<TripRow>(
+    `
       SELECT
         t.*,
         COALESCE(SUM(CASE WHEN b.booking_status != 'Cancelled' THEN b.number_of_participants ELSE 0 END), 0) AS booked_seats
@@ -116,24 +115,23 @@ export function getLiveTripById(db: DatabaseSync, tripId: string): Trip | null {
       LEFT JOIN bookings b ON b.trip_id = t.id
       WHERE t.id = ?
       GROUP BY t.id
-    `
-    )
-    .get(tripId) as TripRow | undefined;
+    `,
+    tripId
+  );
 
   return row ? mapTripRow(row) : null;
 }
 
-export function getAuditTrail(db: DatabaseSync, bookingId: string): BookingAuditLog[] {
-  const rows = db
-    .prepare(
-      `
+export async function getAuditTrail(db: DbExecutor, bookingId: string): Promise<BookingAuditLog[]> {
+  const rows = await db.all<{ timestamp: string; action: string; actor: string; note: string | null }>(
+    `
       SELECT timestamp, action, actor, note
       FROM booking_audit_logs
       WHERE booking_id = ?
       ORDER BY id ASC
-    `
-    )
-    .all(bookingId) as Array<{ timestamp: string; action: string; actor: string; note: string | null }>;
+    `,
+    bookingId
+  );
 
   return rows.map((r) => ({
     timestamp: r.timestamp,
@@ -143,7 +141,7 @@ export function getAuditTrail(db: DatabaseSync, bookingId: string): BookingAudit
   }));
 }
 
-export function mapBookingRow(db: DatabaseSync, row: BookingRow): Booking {
+export async function mapBookingRow(db: DbExecutor, row: BookingRow): Promise<Booking> {
   return {
     id: row.id,
     bookingReference: row.booking_reference,
@@ -165,6 +163,6 @@ export function mapBookingRow(db: DatabaseSync, row: BookingRow): Booking {
     paymentReference: row.payment_reference ?? undefined,
     paymentVerifiedAt: row.payment_verified_at ?? undefined,
     paymentVerifiedBy: row.payment_verified_by ?? undefined,
-    auditTrail: getAuditTrail(db, row.id)
+    auditTrail: await getAuditTrail(db, row.id)
   };
 }

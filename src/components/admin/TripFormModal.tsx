@@ -18,6 +18,7 @@ import {
   TripCustomField,
   CustomFieldType
 } from '../../types/trip';
+import { api } from '../../services/api';
 import { fileToOptimizedDataUrl } from '../../utils/imageUtils';
 
 interface TripFormModalProps {
@@ -229,9 +230,10 @@ export const TripFormModal: React.FC<TripFormModalProps> = ({
     setUploadingImage(true);
     try {
       const optimizedDataUrl = await fileToOptimizedDataUrl(file, 1200, 0.82);
-      setImage(optimizedDataUrl);
+      const uploaded = await api.uploadAdminMedia(optimizedDataUrl, file.name);
+      setImage(uploaded.url);
     } catch {
-      setUploadError('Failed to process image file. Please choose a JPG, PNG or WEBP image.');
+      setUploadError('Failed to upload image file. Please choose a JPG, PNG or WEBP image.');
     } finally {
       setUploadingImage(false);
       e.target.value = '';
