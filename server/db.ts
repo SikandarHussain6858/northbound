@@ -380,22 +380,27 @@ export async function initDatabase(dbPath?: string): Promise<AppDatabase> {
     await db.run('ALTER TABLE bookings ADD COLUMN payment_verified_by TEXT');
   }
 
-  await seedDatabase(db);
-  await backfillCustomersFromBookings(db);
+  const shouldSeedDemo = !db.isRemote || process.env.SEED_DEMO_DATA === 'true';
 
-  // Idempotent photo migration: replace legacy template/Unsplash URLs on seeded trips with local /photos/
-  for (const t of SEED_TRIPS) {
-    await db.run(
-      `
-      UPDATE trips
-      SET image = ?, fallback_image = ?, additional_images_json = ?
-      WHERE id = ? AND (image LIKE 'https://images.unsplash.com/%' OR fallback_image LIKE '/assets/%')
-    `,
-      t.image,
-      t.fallbackImage ?? null,
-      JSON.stringify(t.additionalImages ?? []),
-      t.id
-    );
+  await seedDatabase(db, shouldSeedDemo);
+
+  if (shouldSeedDemo) {
+    await backfillCustomersFromBookings(db);
+
+    // Idempotent photo migration: replace legacy template/Unsplash URLs on seeded trips with local /photos/
+    for (const t of SEED_TRIPS) {
+      await db.run(
+        `
+        UPDATE trips
+        SET image = ?, fallback_image = ?, additional_images_json = ?
+        WHERE id = ? AND (image LIKE 'https://images.unsplash.com/%' OR fallback_image LIKE '/assets/%')
+      `,
+        t.image,
+        t.fallbackImage ?? null,
+        JSON.stringify(t.additionalImages ?? []),
+        t.id
+      );
+    }
   }
 
   return db;
@@ -466,7 +471,52 @@ async function backfillCustomersFromBookings(db: AppDatabase): Promise<void> {
   }
 }
 
-async function seedDatabase(db: AppDatabase): Promise<void> {
+async function seedDatabase(db: AppDatabase, shouldSeedDemo: boolean): Promise<void> {
+  const adminCountRow = await db.get<{ count: number }>('SELECT COUNT(*) AS count FROM admin_users');
+  if (Number(adminCountRow?.count ?? 0) === 0) {
+    const adminEmail = (process.env.ADMIN_EMAIL || 'admin@northbound.pk').trim().toLowerCase();
+    const adminPassword = process.env.ADMIN_PASSWORD || 'admin';
+    const adminName = process.env.ADMIN_NAME || 'Expedition Director';
+
+    await db.run(
+      `
+      INSERT INTO admin_users (id, email, password_hash, name, role)
+      VALUES (?, ?, ?, ?, 'admin')
+    `,
+      'adm-01',
+      adminEmail,
+      hashPassword(adminPassword),
+      adminName
+    );
+  }
+
+  const settingsCountRow = await db.get<{ count: number }>('SELECT COUNT(*) AS count FROM company_settings');
+  if (Number(settingsCountRow?.count ?? 0) === 0) {
+    await db.run(
+      `
+      INSERT INTO company_settings (
+        id, company_name, tagline, introduction, contact_email, support_phone,
+        whatsapp_number, office_address, social_links_json, bank_details_json, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `,
+      'default',
+      SEED_COMPANY_SETTINGS.companyName,
+      SEED_COMPANY_SETTINGS.tagline,
+      SEED_COMPANY_SETTINGS.introduction,
+      SEED_COMPANY_SETTINGS.contactEmail,
+      SEED_COMPANY_SETTINGS.supportPhone,
+      SEED_COMPANY_SETTINGS.whatsappNumber,
+      SEED_COMPANY_SETTINGS.officeAddress,
+      JSON.stringify(SEED_COMPANY_SETTINGS.socialLinks),
+      JSON.stringify(SEED_COMPANY_SETTINGS.bankDetails ?? {}),
+      new Date().toISOString()
+    );
+  }
+
+  if (!shouldSeedDemo) {
+    return;
+  }
+
   const tripCountRow = await db.get<{ count: number }>('SELECT COUNT(*) AS count FROM trips');
   if (Number(tripCountRow?.count ?? 0) === 0) {
     for (const t of SEED_TRIPS) {
@@ -564,47 +614,6 @@ async function seedDatabase(db: AppDatabase): Promise<void> {
         );
       }
     }
-  }
-
-  const adminCountRow = await db.get<{ count: number }>('SELECT COUNT(*) AS count FROM admin_users');
-  if (Number(adminCountRow?.count ?? 0) === 0) {
-    const adminEmail = (process.env.ADMIN_EMAIL || 'admin@northbound.pk').trim().toLowerCase();
-    const adminPassword = process.env.ADMIN_PASSWORD || 'admin';
-    const adminName = process.env.ADMIN_NAME || 'Expedition Director';
-
-    await db.run(
-      `
-      INSERT INTO admin_users (id, email, password_hash, name, role)
-      VALUES (?, ?, ?, ?, 'admin')
-    `,
-      'adm-01',
-      adminEmail,
-      hashPassword(adminPassword),
-      adminName
-    );
-  }
-
-  const settingsCountRow = await db.get<{ count: number }>('SELECT COUNT(*) AS count FROM company_settings');
-  if (Number(settingsCountRow?.count ?? 0) === 0) {
-    await db.run(
-      `
-      INSERT INTO company_settings (
-        id, company_name, tagline, introduction, contact_email, support_phone,
-        whatsapp_number, office_address, social_links_json, bank_details_json, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `,
-      'default',
-      SEED_COMPANY_SETTINGS.companyName,
-      SEED_COMPANY_SETTINGS.tagline,
-      SEED_COMPANY_SETTINGS.introduction,
-      SEED_COMPANY_SETTINGS.contactEmail,
-      SEED_COMPANY_SETTINGS.supportPhone,
-      SEED_COMPANY_SETTINGS.whatsappNumber,
-      SEED_COMPANY_SETTINGS.officeAddress,
-      JSON.stringify(SEED_COMPANY_SETTINGS.socialLinks),
-      JSON.stringify(SEED_COMPANY_SETTINGS.bankDetails ?? {}),
-      new Date().toISOString()
-    );
   }
 
   const txCountRow = await db.get<{ count: number }>('SELECT COUNT(*) AS count FROM payment_transactions');
