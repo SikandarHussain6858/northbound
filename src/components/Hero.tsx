@@ -197,55 +197,19 @@ export const Hero: React.FC<HeroProps> = ({ onFindOutMore, onPlayDemo, onBookTri
               </div>
             </>
           ) : (
-            <>
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
-                <span className="text-xs font-medium text-white/80">
-                  New departures announcing soon — stay connected for early access
-                </span>
-                <button
-                  type="button"
-                  onClick={scrollToSubscribe}
-                  className="inline-flex items-center space-x-1.5 text-xs font-semibold text-white hover:text-emerald-300 transition-colors self-start sm:self-auto"
-                >
-                  <span>Stay connected</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
-              </div>
-
-              <div
-                className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5"
-                onMouseEnter={() => setIsPaused(true)}
-                onMouseLeave={() => setIsPaused(false)}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <span className="text-xs font-medium text-white/80">
+                New departures announcing soon — stay connected for early access
+              </span>
+              <button
+                type="button"
+                onClick={scrollToSubscribe}
+                className="inline-flex items-center space-x-1.5 text-xs font-semibold text-white hover:text-emerald-300 transition-colors self-start sm:self-auto"
               >
-                {AMBIENT_HERO_PHOTOS.map((photo, idx) => {
-                  const isSelected = idx === safeIndex;
-                  return (
-                    <button
-                      key={photo.id}
-                      type="button"
-                      onMouseEnter={() => setActiveIndex(idx)}
-                      onClick={() => setActiveIndex(idx)}
-                      className={`text-left p-3.5 rounded-2xl border transition-all duration-300 backdrop-blur-md ${
-                        isSelected
-                          ? 'bg-white text-[#0F162A] border-white shadow-xl'
-                          : 'bg-white/10 text-white border-white/15 hover:bg-white/20'
-                      }`}
-                    >
-                      <div className="font-volkhov font-bold text-sm truncate">
-                        {photo.label}
-                      </div>
-                      <div
-                        className={`mt-1 text-[11px] truncate ${
-                          isSelected ? 'text-slate-600' : 'text-white/75'
-                        }`}
-                      >
-                        {photo.region}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </>
+                <span>Stay connected</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
           )}
         </div>
       </div>
