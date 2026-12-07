@@ -15,6 +15,12 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({ onMenuToggle, activeRo
         subtitle: 'Create trips, manage seats, and share booking links'
       };
     }
+    if (activeRoute.startsWith('#/admin/past-trips')) {
+      return {
+        title: 'Past Trips',
+        subtitle: 'Manage completed trip stories, photo galleries, and reels'
+      };
+    }
     if (activeRoute.startsWith('#/admin/audience')) {
       return {
         title: 'Customers',

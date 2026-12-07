@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import type { Trip } from '../types/trip';
+import type { PastTrip } from '../types/pastTrip';
 import type { Booking, BookingStatus, CustomAnswer } from '../types/booking';
 import type { AdminUser, AuthSession } from '../types/auth';
 import { DEFAULT_COMPANY_SETTINGS, type CompanySettings } from '../types/settings';
@@ -13,6 +14,7 @@ import type {
 
 export const SESSION_STORAGE_KEY = 'northbound_admin_session_v1';
 export const TRIPS_REFRESH_EVENT = 'northbound-trips-refresh';
+export const PAST_TRIPS_REFRESH_EVENT = 'northbound-past-trips-refresh';
 export const SETTINGS_REFRESH_EVENT = 'northbound-settings-refresh';
 export const FINANCE_REFRESH_EVENT = 'northbound-finance-refresh';
 export const AUTH_EXPIRED_EVENT = 'northbound-auth-expired';
@@ -562,6 +564,56 @@ export const api = {
       },
       true
     );
+  },
+
+  async getPublicPastTrips(): Promise<PastTrip[]> {
+    const data = await request<{ pastTrips: PastTrip[] }>('/past-trips');
+    return data.pastTrips || [];
+  },
+
+  async getAdminPastTrips(): Promise<PastTrip[]> {
+    const data = await request<{ pastTrips: PastTrip[] }>('/admin/past-trips', {}, true);
+    return data.pastTrips || [];
+  },
+
+  async createAdminPastTrip(
+    payload: Omit<PastTrip, 'id' | 'createdAt' | 'updatedAt'>
+  ): Promise<PastTrip> {
+    const data = await request<{ pastTrip: PastTrip }>(
+      '/admin/past-trips',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      },
+      true
+    );
+    window.dispatchEvent(new Event(PAST_TRIPS_REFRESH_EVENT));
+    return data.pastTrip;
+  },
+
+  async updateAdminPastTrip(
+    id: string,
+    payload: Partial<Omit<PastTrip, 'id' | 'createdAt' | 'updatedAt'>>
+  ): Promise<PastTrip> {
+    const data = await request<{ pastTrip: PastTrip }>(
+      `/admin/past-trips/${encodeURIComponent(id)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload)
+      },
+      true
+    );
+    window.dispatchEvent(new Event(PAST_TRIPS_REFRESH_EVENT));
+    return data.pastTrip;
+  },
+
+  async deleteAdminPastTrip(id: string): Promise<void> {
+    await request<{ deleted: boolean }>(
+      `/admin/past-trips/${encodeURIComponent(id)}`,
+      { method: 'DELETE' },
+      true
+    );
+    window.dispatchEvent(new Event(PAST_TRIPS_REFRESH_EVENT));
   }
 };
 
@@ -622,5 +674,39 @@ export function usePublicTrips() {
     loading,
     error,
     refreshTrips: loadTrips
+  };
+}
+
+export function usePublicPastTrips() {
+  const [pastTrips, setPastTrips] = useState<PastTrip[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadPastTrips = useCallback(async () => {
+    try {
+      setError(null);
+      const data = await api.getPublicPastTrips();
+      setPastTrips(data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load past trips.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadPastTrips();
+    const handleRefresh = () => {
+      void loadPastTrips();
+    };
+    window.addEventListener(PAST_TRIPS_REFRESH_EVENT, handleRefresh);
+    return () => window.removeEventListener(PAST_TRIPS_REFRESH_EVENT, handleRefresh);
+  }, [loadPastTrips]);
+
+  return {
+    pastTrips,
+    loading,
+    error,
+    refreshPastTrips: loadPastTrips
   };
 }

@@ -165,6 +165,34 @@ async function run(): Promise<void> {
     assert.equal(mediaGetRes.headers.get('content-type'), 'image/png');
     console.log('✓ POST /api/admin/media & GET /api/media/:id served image from DB');
 
+    // 10. Past Trips CRUD (/api/admin/past-trips -> /api/past-trips)
+    const createPastRes = await fetch(`${baseUrl}/admin/past-trips`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        title: 'Skardu Winter Expedition',
+        location: 'Skardu, Baltistan',
+        dateLabel: 'Jan 2026',
+        summary: 'Frozen lakes and snow-covered valleys.',
+        coverImage: mediaData.url,
+        galleryImages: [mediaData.url],
+        reelUrl: 'https://www.instagram.com/reel/C123456789/',
+        participantsCount: 12
+      })
+    });
+    assert.equal(createPastRes.status, 201);
+    const createdPast = (await createPastRes.json()) as { pastTrip: { id: string; title: string } };
+    const publicPastRes = await fetch(`${baseUrl}/past-trips`);
+    assert.equal(publicPastRes.status, 200);
+    const publicPastData = (await publicPastRes.json()) as { pastTrips: Array<{ id: string }> };
+    assert.ok(publicPastData.pastTrips.some((p) => p.id === createdPast.pastTrip.id));
+    const delPastRes = await fetch(`${baseUrl}/admin/past-trips/${createdPast.pastTrip.id}`, {
+      method: 'DELETE',
+      headers: authHeaders
+    });
+    assert.equal(delPastRes.status, 200);
+    console.log('✓ Past Trips CRUD (/api/admin/past-trips -> /api/past-trips)');
+
     console.log('\nAll Version 3 API integration tests passed!');
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));

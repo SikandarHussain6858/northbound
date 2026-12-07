@@ -347,6 +347,21 @@ export async function initDatabase(dbPath?: string): Promise<AppDatabase> {
       created_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS past_trips (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      location TEXT NOT NULL,
+      date_label TEXT NOT NULL,
+      summary TEXT NOT NULL,
+      cover_image TEXT NOT NULL,
+      gallery_images_json TEXT NOT NULL DEFAULT '[]',
+      reel_url TEXT,
+      participants_count INTEGER,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
     CREATE INDEX IF NOT EXISTS idx_media_bucket_filename ON media_files(bucket, filename);
     CREATE INDEX IF NOT EXISTS idx_tx_booking_id ON payment_transactions(booking_id);
     CREATE INDEX IF NOT EXISTS idx_tx_trip_id ON payment_transactions(trip_id);

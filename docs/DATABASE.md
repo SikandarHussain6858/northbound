@@ -70,6 +70,10 @@
 - **Purpose:** Stores uploaded IBFT payment receipts (`bucket = 'receipts'`, private behind `requireAdminAuth`) and admin-uploaded trip images (`bucket = 'media'`, served publicly with immutable cache headers at `GET /api/media/:id`) in Turso/SQLite.
 - **Columns:** `id` (PK), `bucket`, `filename`, `mime_type`, `data` (`BLOB`), `size_bytes`, `created_at`.
 
+#### `past_trips` *(Live)*
+- **Purpose:** Admin-managed showcase of completed expeditions with cover/gallery photos and optional Instagram/YouTube/MP4 reel URLs.
+- **Columns:** `id` (PK), `title`, `location`, `date_label`, `summary`, `cover_image`, `gallery_images_json`, `reel_url`, `participants_count`, `sort_order`, `created_at`, `updated_at`.
+
 ---
 
 ## 4. Relationships
