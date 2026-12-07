@@ -4,7 +4,7 @@ import type { AppDatabase } from '../db.js';
 import { createRequireAdminAuth } from '../middleware/auth.js';
 
 const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
-const MAX_MEDIA_BYTES = 5 * 1024 * 1024;
+const MAX_MEDIA_BYTES = 3 * 1024 * 1024;
 
 export function createPublicMediaRouter(db: AppDatabase): Router {
   const router = Router();
@@ -74,7 +74,7 @@ export function createAdminMediaRouter(db: AppDatabase): Router {
 
       const buffer = Buffer.from(base64Payload, 'base64');
       if (buffer.length === 0 || buffer.length > MAX_MEDIA_BYTES) {
-        res.status(400).json({ error: 'Image must be between 1 byte and 5 MB.' });
+        res.status(400).json({ error: 'Image must be between 1 byte and 3 MB.' });
         return;
       }
 

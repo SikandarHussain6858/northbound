@@ -277,8 +277,8 @@ export function createPublicBookingsRouter(db: AppDatabase): Router {
 
       const cleanBase64 = fileBase64.includes(',') ? fileBase64.split(',')[1] : fileBase64;
       const buffer = Buffer.from(cleanBase64, 'base64');
-      if (buffer.length === 0 || buffer.length > 5 * 1024 * 1024) {
-        res.status(400).json({ error: 'Receipt file must be between 1 byte and 5 MB.' });
+      if (buffer.length === 0 || buffer.length > 3 * 1024 * 1024) {
+        res.status(400).json({ error: 'Receipt file must be between 1 byte and 3 MB.' });
         return;
       }
 
