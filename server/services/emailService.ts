@@ -1,9 +1,89 @@
+import nodemailer from 'nodemailer';
 import type { AppDatabase } from '../db.js';
 import type { Booking } from '../../src/types/booking.js';
 import type { Trip } from '../../src/types/trip.js';
 import { getCompanySettings } from '../routes/settings.js';
 
 export type EmailTemplate = 'booking_pending' | 'booking_confirmed';
+
+export interface EmailDeliveryResult {
+  status: 'sent' | 'logged' | 'failed';
+  provider: 'resend' | 'smtp' | 'console';
+  error?: string;
+}
+
+export async function deliverEmail(params: {
+  to: string;
+  subject: string;
+  html: string;
+}): Promise<EmailDeliveryResult> {
+  const resendKey = process.env.RESEND_API_KEY?.trim();
+  const smtpUser = process.env.SMTP_USER?.trim();
+  const smtpPass = process.env.SMTP_PASS?.replace(/\s+/g, '');
+
+  if (resendKey) {
+    const fromEmail = process.env.EMAIL_FROM?.trim() || 'Northbound by HBR <bookings@northbound.pk>';
+    try {
+      const response = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${resendKey}`
+        },
+        body: JSON.stringify({
+          from: fromEmail,
+          to: [params.to],
+          subject: params.subject,
+          html: params.html
+        }),
+        signal: AbortSignal.timeout(8000)
+      });
+      if (response.ok) {
+        return { status: 'sent', provider: 'resend' };
+      }
+      return { status: 'failed', provider: 'resend', error: `Resend API returned ${response.status}` };
+    } catch (err) {
+      return {
+        status: 'failed',
+        provider: 'resend',
+        error: err instanceof Error ? err.message : 'Resend request failed'
+      };
+    }
+  }
+
+  if (smtpUser && smtpPass) {
+    const host = process.env.SMTP_HOST?.trim() || 'smtp.gmail.com';
+    const port = Number(process.env.SMTP_PORT || 465);
+    const fromEmail = process.env.EMAIL_FROM?.trim() || `Northbound by HBR <${smtpUser}>`;
+    try {
+      const transporter = nodemailer.createTransport({
+        host,
+        port,
+        secure: port === 465,
+        auth: { user: smtpUser, pass: smtpPass },
+        connectionTimeout: 8000,
+        greetingTimeout: 8000,
+        socketTimeout: 10000
+      });
+      await transporter.sendMail({
+        from: fromEmail,
+        to: params.to,
+        subject: params.subject,
+        html: params.html
+      });
+      return { status: 'sent', provider: 'smtp' };
+    } catch (err) {
+      return {
+        status: 'failed',
+        provider: 'smtp',
+        error: err instanceof Error ? err.message : 'SMTP send failed'
+      };
+    }
+  }
+
+  console.log(`[EmailService:console] To=${params.to} | Subject="${params.subject}"`);
+  return { status: 'logged', provider: 'console' };
+}
 
 function escapeHtml(text: string): string {
   return text
@@ -95,46 +175,10 @@ export async function sendBookingEmail(
   template: EmailTemplate,
   booking: Booking,
   trip?: Trip | null
-): Promise<{ status: string; provider: string; error?: string }> {
+): Promise<EmailDeliveryResult> {
   const { subject, html } = await buildEmailContent(db, template, booking, trip);
-  const resendKey = process.env.RESEND_API_KEY?.trim();
-  const fromEmail = process.env.EMAIL_FROM?.trim() || 'Northbound by HBR <bookings@northbound.pk>';
   const now = new Date().toISOString();
-
-  let status = 'logged';
-  let provider = 'console';
-  let errorMessage: string | null = null;
-
-  if (resendKey) {
-    provider = 'resend';
-    try {
-      const response = await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${resendKey}`
-        },
-        body: JSON.stringify({
-          from: fromEmail,
-          to: [booking.email],
-          subject,
-          html
-        }),
-        signal: AbortSignal.timeout(8000)
-      });
-      if (response.ok) {
-        status = 'sent';
-      } else {
-        status = 'failed';
-        errorMessage = `Resend API returned ${response.status}`;
-      }
-    } catch (err) {
-      status = 'failed';
-      errorMessage = err instanceof Error ? err.message : 'Resend request failed';
-    }
-  } else {
-    console.log(`[EmailService:console] To=${booking.email} | Subject="${subject}"`);
-  }
+  const result = await deliverEmail({ to: booking.email, subject, html });
 
   await db.run(
     `
@@ -146,11 +190,11 @@ export async function sendBookingEmail(
     booking.email,
     template,
     subject,
-    status,
-    provider,
-    errorMessage,
+    result.status,
+    result.provider,
+    result.error ?? null,
     now
   );
 
-  return { status, provider, error: errorMessage ?? undefined };
+  return result;
 }

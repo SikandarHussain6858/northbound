@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import type { AppDatabase } from '../db.js';
 import { createRequireAdminAuth } from '../middleware/auth.js';
 import { getLiveTripById } from '../mappers.js';
+import { deliverEmail } from '../services/emailService.js';
 
 export interface CustomerRow {
   id: string;
@@ -208,37 +209,15 @@ export function createAdminCampaignsRouter(db: AppDatabase): Router {
         'SELECT email, full_name FROM customers WHERE marketing_opt_in = 1'
       );
 
-    const subject = `New Expedition Launch: ${trip.title} (${trip.dates})`;
-    const resendKey = process.env.RESEND_API_KEY?.trim();
-    const fromEmail = process.env.EMAIL_FROM?.trim() || 'Northbound by HBR <bookings@northbound.pk>';
-
-    let sentCount = 0;
-    for (const r of recipients) {
-      if (resendKey) {
-        try {
-          const resp = await fetch('https://api.resend.com/emails', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${resendKey}`
-            },
-            body: JSON.stringify({
-              from: fromEmail,
-              to: [r.email],
-              subject,
-              html: `<p>Assalam-o-Alaikum ${r.full_name},</p><p>${customMessage || `We just launched ${trip.title} (${trip.dates}) starting at ${trip.formattedPrice}!`}</p>`
-            }),
-            signal: AbortSignal.timeout(5000)
-          });
-          if (resp.ok) sentCount++;
-        } catch {
-          // Continue sending to remaining recipients
+      const subject = `New Expedition Launch: ${trip.title} (${trip.dates})`;
+      let sentCount = 0;
+      for (const r of recipients) {
+        const html = `<p>Assalam-o-Alaikum ${r.full_name},</p><p>${customMessage || `We just launched ${trip.title} (${trip.dates}) starting at ${trip.formattedPrice}!`}</p>`;
+        const result = await deliverEmail({ to: r.email, subject, html });
+        if (result.status === 'sent' || result.status === 'logged') {
+          sentCount++;
         }
-      } else {
-        console.log(`[CampaignEmail:console] To=${r.email} | Subject="${subject}"`);
-        sentCount++;
       }
-    }
 
       res.json({
         ok: true,

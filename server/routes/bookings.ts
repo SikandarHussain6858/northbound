@@ -220,7 +220,11 @@ export function createPublicBookingsRouter(db: AppDatabase): Router {
 
       const booking = await mapBookingRow(db, createdRow!);
       syncBookingToSheets('booking_created', booking);
-      void sendBookingEmail(db, 'booking_pending', booking, trip);
+      try {
+        await sendBookingEmail(db, 'booking_pending', booking, trip);
+      } catch {
+        // Non-fatal: booking already committed
+      }
 
       res.status(201).json({
         booking,
@@ -561,7 +565,11 @@ export function createAdminBookingsRouter(db: AppDatabase): Router {
       syncBookingToSheets('booking_status_updated', updatedBooking);
       if (nextStatus === 'Confirmed') {
         const trip = await getLiveTripById(db, updatedBooking.tripId);
-        void sendBookingEmail(db, 'booking_confirmed', updatedBooking, trip);
+        try {
+          await sendBookingEmail(db, 'booking_confirmed', updatedBooking, trip);
+        } catch {
+          // Non-fatal: status already committed
+        }
       }
 
       res.json({ booking: updatedBooking });
@@ -653,7 +661,11 @@ export function createAdminBookingsRouter(db: AppDatabase): Router {
       const updatedBooking = await mapBookingRow(db, updated!);
       syncBookingToSheets('booking_status_updated', updatedBooking);
       const trip = await getLiveTripById(db, updatedBooking.tripId);
-      void sendBookingEmail(db, 'booking_confirmed', updatedBooking, trip);
+      try {
+        await sendBookingEmail(db, 'booking_confirmed', updatedBooking, trip);
+      } catch {
+        // Non-fatal: payment already committed
+      }
 
       res.json({ booking: updatedBooking });
     } catch (err) {
