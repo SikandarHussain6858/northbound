@@ -90,7 +90,7 @@ export async function initDatabase(dbPath?: string): Promise<AppDatabase> {
   let isRemote = false;
   let isMemory = false;
 
-  const remoteUrl = process.env.TURSO_DATABASE_URL?.trim();
+  const rawRemoteUrl = process.env.TURSO_DATABASE_URL?.trim().replace(/^["']|["']$/g, '').trim();
 
   if (dbPath === ':memory:') {
     url = ':memory:';
@@ -99,9 +99,12 @@ export async function initDatabase(dbPath?: string): Promise<AppDatabase> {
     const resolved = path.resolve(dbPath);
     fs.mkdirSync(path.dirname(resolved), { recursive: true });
     url = pathToFileURL(resolved).href;
-  } else if (remoteUrl) {
-    url = remoteUrl;
-    authToken = process.env.TURSO_AUTH_TOKEN?.trim() || undefined;
+  } else if (rawRemoteUrl) {
+    url = rawRemoteUrl;
+    const rawToken = process.env.TURSO_AUTH_TOKEN?.trim()
+      .replace(/^["']|["']$/g, '')
+      .replace(/\s+/g, '');
+    authToken = rawToken || undefined;
     isRemote = true;
   } else {
     const localPath = path.resolve(
@@ -140,7 +143,25 @@ export async function initDatabase(dbPath?: string): Promise<AppDatabase> {
   if (!isMemory && !isRemote) {
     await db.run('PRAGMA journal_mode = WAL');
   }
-  await db.run('PRAGMA foreign_keys = ON');
+  try {
+    await db.run('PRAGMA foreign_keys = ON');
+  } catch (err) {
+    if (isRemote) {
+      let host = 'invalid-url';
+      try {
+        host = new URL(url).host;
+      } catch {
+        // Keep invalid-url marker
+      }
+      const tokenSha8 = authToken
+        ? crypto.createHash('sha256').update(authToken).digest('hex').slice(0, 8)
+        : 'none';
+      console.error(
+        `[DB] Remote connection failed: host=${host} urlLen=${url.length} tokenLen=${authToken?.length ?? 0} tokenSha8=${tokenSha8}`
+      );
+    }
+    throw err;
+  }
 
   await db.exec(`
     CREATE TABLE IF NOT EXISTS trips (
