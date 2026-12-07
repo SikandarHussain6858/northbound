@@ -8,8 +8,8 @@ interface AdminLoginProps {
 }
 
 export const AdminLogin: React.FC<AdminLoginProps> = ({ onLoginSuccess }) => {
-  const [email, setEmail] = useState('admin@northbound.pk');
-  const [password, setPassword] = useState('admin');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -78,7 +78,7 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({ onLoginSuccess }) => {
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="admin@northbound.pk"
+                  placeholder="Enter your email"
                   className="w-full bg-slate-900/90 text-white pl-10 pr-4 py-3 rounded-xl border border-slate-700 focus:outline-none focus:ring-2 focus:ring-white/40 focus:border-transparent text-sm placeholder-slate-500 transition-all"
                 />
               </div>
@@ -89,7 +89,6 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({ onLoginSuccess }) => {
                 <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider">
                   Password
                 </label>
-                <span className="text-xs text-slate-400">Default: admin</span>
               </div>
               <div className="relative rounded-xl shadow-sm">
                 <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
@@ -130,11 +129,6 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({ onLoginSuccess }) => {
               </button>
             </div>
           </form>
-
-          {/* Quick Demo Credentials Reminder */}
-          <div className="mt-6 p-3.5 rounded-xl bg-slate-900/60 border border-slate-700/50 text-xs text-slate-400 text-center">
-            <span className="font-semibold text-slate-300">Default Credentials:</span> Email <code className="text-amber-300">admin@northbound.pk</code> & Password <code className="text-amber-300">admin</code>
-          </div>
 
           <div className="mt-6 pt-5 border-t border-slate-700/60 text-center">
             <a
