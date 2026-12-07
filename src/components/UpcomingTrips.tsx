@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Calendar, Users, MapPin, ArrowRight } from 'lucide-react';
+import { Calendar, Users, MapPin, ArrowRight, Compass } from 'lucide-react';
 import { usePublicTrips } from '../services/api';
 
 interface UpcomingTripsProps {
@@ -33,26 +33,28 @@ export const UpcomingTrips: React.FC<UpcomingTripsProps> = ({ onBookTrip }) => {
         </div>
 
         {/* Season Filter Pills */}
-        <div className="flex items-center space-x-1.5 bg-slate-100 p-1 rounded-xl self-start md:self-auto">
-          {[
-            { key: 'all', label: 'All Trips' },
-            { key: 'autumn-winter', label: 'Autumn & Winter' },
-            { key: 'spring-summer', label: 'Spring & Summer' }
-          ].map((tab) => (
-            <button
-              key={tab.key}
-              type="button"
-              onClick={() => setSelectedFilter(tab.key as 'all' | 'autumn-winter' | 'spring-summer')}
-              className={`px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all ${
-                selectedFilter === tab.key
-                  ? 'bg-white text-[#0F162A] shadow-xs'
-                  : 'text-[#475569] hover:text-[#0F162A]'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
+        {publishedTrips.length > 0 && (
+          <div className="flex items-center space-x-1.5 bg-slate-100 p-1 rounded-xl self-start md:self-auto">
+            {[
+              { key: 'all', label: 'All Trips' },
+              { key: 'autumn-winter', label: 'Autumn & Winter' },
+              { key: 'spring-summer', label: 'Spring & Summer' }
+            ].map((tab) => (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => setSelectedFilter(tab.key as 'all' | 'autumn-winter' | 'spring-summer')}
+                className={`px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all ${
+                  selectedFilter === tab.key
+                    ? 'bg-white text-[#0F162A] shadow-xs'
+                    : 'text-[#475569] hover:text-[#0F162A]'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Trips Grid */}
@@ -74,6 +76,43 @@ export const UpcomingTrips: React.FC<UpcomingTripsProps> = ({ onBookTrip }) => {
             className="px-4 py-2 rounded-xl bg-[#0F162A] text-white text-xs font-semibold hover:bg-[#1E293B]"
           >
             Retry
+          </button>
+        </div>
+      ) : publishedTrips.length === 0 ? (
+        <div className="rounded-3xl border border-slate-200/80 bg-slate-50/70 p-10 sm:p-14 text-center max-w-2xl mx-auto space-y-4">
+          <div className="mx-auto w-12 h-12 rounded-2xl bg-[#0F162A]/5 text-[#0F162A] flex items-center justify-center">
+            <Compass className="w-6 h-6" />
+          </div>
+          <h3 className="font-volkhov font-bold text-2xl sm:text-3xl text-[#0F162A]">
+            New Expeditions Coming Soon
+          </h3>
+          <p className="text-sm sm:text-base text-[#475569] leading-relaxed">
+            Stay connected — our next Northern Pakistan departures are being curated. Join our list below to get early access when seats open.
+          </p>
+          <div className="pt-2">
+            <button
+              type="button"
+              onClick={() =>
+                document.getElementById('subscribe')?.scrollIntoView({ behavior: 'smooth' })
+              }
+              className="inline-flex items-center space-x-2 px-6 py-3 rounded-xl bg-[#0F162A] text-white text-xs sm:text-sm font-semibold hover:bg-[#1E293B] transition-colors"
+            >
+              <span>Stay Connected</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      ) : filteredTrips.length === 0 ? (
+        <div className="rounded-3xl border border-slate-200/80 bg-slate-50/70 p-8 text-center space-y-3">
+          <p className="text-sm sm:text-base text-[#475569]">
+            No departures scheduled for this season right now.
+          </p>
+          <button
+            type="button"
+            onClick={() => setSelectedFilter('all')}
+            className="px-4 py-2 rounded-xl bg-[#0F162A] text-white text-xs font-semibold hover:bg-[#1E293B]"
+          >
+            View All Trips
           </button>
         </div>
       ) : (

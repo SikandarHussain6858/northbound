@@ -25,7 +25,7 @@ export const Subscribe: React.FC = () => {
   };
 
   return (
-    <section className="relative w-full max-w-[1240px] mx-auto py-16 px-6 sm:px-8">
+    <section id="subscribe" className="relative w-full max-w-[1240px] mx-auto py-16 px-6 sm:px-8">
       {/* Decorative Plus Grid in Bottom-Right Corner */}
       <div className="absolute -bottom-2 -right-2 pointer-events-none select-none opacity-40 sm:opacity-80">
         <div className="grid grid-cols-4 gap-3 text-xs sm:text-base font-bold text-[#E2E8F0]">
