@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import {
   X,
   MapPin,
@@ -25,6 +26,20 @@ export const TripPreviewModal: React.FC<TripPreviewModalProps> = ({
   onClose,
   trip
 }) => {
+  useEffect(() => {
+    if (!isOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isOpen, onClose]);
+
   if (!isOpen || !trip) return null;
 
   const fields = trip.customFields || [];
@@ -35,9 +50,9 @@ export const TripPreviewModal: React.FC<TripPreviewModalProps> = ({
   const included = trip.included || [];
   const excluded = trip.excluded || [];
 
-  return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-6 bg-black/75 backdrop-blur-sm animate-fadeIn overflow-y-auto font-poppins">
-      <div className="relative w-full max-w-4xl bg-white rounded-3xl shadow-2xl border border-slate-200 my-6 max-h-[92vh] flex flex-col overflow-hidden">
+  return createPortal(
+    <div className="fixed inset-0 z-[60] flex items-center justify-center p-2 sm:p-4 md:p-6 bg-black/75 backdrop-blur-sm overflow-hidden font-poppins">
+      <div className="relative w-full max-w-4xl max-h-[calc(100dvh-1rem)] sm:max-h-[calc(100dvh-2rem)] md:max-h-[92dvh] bg-white rounded-2xl sm:rounded-3xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden">
         {/* Top Preview Banner */}
         <div className="px-6 py-4 bg-[#0F162A] text-white flex items-center justify-between flex-shrink-0">
           <div className="flex items-center space-x-2.5">
@@ -59,7 +74,7 @@ export const TripPreviewModal: React.FC<TripPreviewModalProps> = ({
         </div>
 
         {/* Scrollable Preview Content */}
-        <div className="overflow-y-auto flex-1 divide-y divide-slate-100">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain divide-y divide-slate-100">
           {/* Hero Cover */}
           <div className="relative h-64 sm:h-80 bg-slate-900">
             <img
@@ -309,7 +324,7 @@ export const TripPreviewModal: React.FC<TripPreviewModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="p-4 border-t border-slate-100 bg-slate-50 flex justify-end">
+        <div className="flex-shrink-0 p-4 border-t border-slate-100 bg-slate-50 flex justify-end">
           <button
             type="button"
             onClick={onClose}
@@ -319,6 +334,7 @@ export const TripPreviewModal: React.FC<TripPreviewModalProps> = ({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

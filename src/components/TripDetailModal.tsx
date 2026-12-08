@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import {
   X,
   MapPin,
@@ -26,6 +27,20 @@ export const TripDetailModal: React.FC<TripDetailModalProps> = ({
   trip,
   onRegister
 }) => {
+  useEffect(() => {
+    if (!isOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isOpen, onClose]);
+
   if (!isOpen || !trip) return null;
 
   const activities = trip.activities || [];
@@ -35,9 +50,9 @@ export const TripDetailModal: React.FC<TripDetailModalProps> = ({
   const excluded = trip.excluded || [];
   const policies = trip.policies || [];
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/70 backdrop-blur-sm animate-fadeIn overflow-y-auto font-poppins">
-      <div className="relative w-full max-w-4xl bg-white rounded-3xl shadow-2xl border border-slate-100 my-6 max-h-[92vh] flex flex-col overflow-hidden">
+  return createPortal(
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 md:p-6 bg-black/70 backdrop-blur-sm overflow-hidden font-poppins">
+      <div className="relative w-full max-w-4xl max-h-[calc(100dvh-1rem)] sm:max-h-[calc(100dvh-2rem)] md:max-h-[92dvh] bg-white rounded-2xl sm:rounded-3xl shadow-2xl border border-slate-100 flex flex-col overflow-hidden">
         <button
           type="button"
           onClick={onClose}
@@ -48,7 +63,7 @@ export const TripDetailModal: React.FC<TripDetailModalProps> = ({
         </button>
 
         {/* Scrollable Content */}
-        <div className="overflow-y-auto flex-1 divide-y divide-slate-100">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain divide-y divide-slate-100">
           {/* Hero Cover */}
           <div className="relative h-64 sm:h-80 bg-slate-900">
             <img
@@ -236,7 +251,7 @@ export const TripDetailModal: React.FC<TripDetailModalProps> = ({
         </div>
 
         {/* Sticky Footer CTA */}
-        <div className="p-5 border-t border-slate-100 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex-shrink-0 p-4 sm:p-5 border-t border-slate-100 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
           <div>
             <span className="text-xs text-slate-500 block">Price per person</span>
             <span className="font-volkhov font-bold text-lg text-[#0F162A]">
@@ -254,6 +269,7 @@ export const TripDetailModal: React.FC<TripDetailModalProps> = ({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };
