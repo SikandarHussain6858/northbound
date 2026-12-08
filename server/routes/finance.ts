@@ -165,7 +165,7 @@ export async function computeTripProfitLoss(db: DbExecutor, tripId?: string): Pr
         `
         SELECT
           t.*,
-          COALESCE(SUM(CASE WHEN b.booking_status != 'Cancelled' THEN b.number_of_participants ELSE 0 END), 0) AS booked_seats
+          COALESCE(SUM(CASE WHEN b.booking_status NOT IN ('Cancelled', 'Rejected') THEN b.number_of_participants ELSE 0 END), 0) AS booked_seats
         FROM trips t
         LEFT JOIN bookings b ON b.trip_id = t.id
         WHERE t.id = ?
@@ -177,7 +177,7 @@ export async function computeTripProfitLoss(db: DbExecutor, tripId?: string): Pr
         `
         SELECT
           t.*,
-          COALESCE(SUM(CASE WHEN b.booking_status != 'Cancelled' THEN b.number_of_participants ELSE 0 END), 0) AS booked_seats
+          COALESCE(SUM(CASE WHEN b.booking_status NOT IN ('Cancelled', 'Rejected') THEN b.number_of_participants ELSE 0 END), 0) AS booked_seats
         FROM trips t
         LEFT JOIN bookings b ON b.trip_id = t.id
         GROUP BY t.id
@@ -186,7 +186,7 @@ export async function computeTripProfitLoss(db: DbExecutor, tripId?: string): Pr
       );
 
   const trips = tripRows.map(mapTripRow);
-  const bookingRows = await db.all<BookingRow>("SELECT * FROM bookings WHERE booking_status != 'Cancelled'");
+  const bookingRows = await db.all<BookingRow>("SELECT * FROM bookings WHERE booking_status NOT IN ('Cancelled', 'Rejected')");
   const transactions = await getAllTransactions(db);
   const expenses = await getAllExpenses(db);
   const completedRefunds = (await getAllRefunds(db)).filter((r) => r.status === 'Completed');
@@ -250,7 +250,7 @@ export async function computeFinanceOverview(db: DbExecutor): Promise<FinanceOve
   const expenses = await getAllExpenses(db);
   const refunds = (await getAllRefunds(db)).filter((r) => r.status === 'Completed');
   const activeBookings = await db.all<{ total_booking_amount: number }>(
-    "SELECT total_booking_amount FROM bookings WHERE booking_status != 'Cancelled'"
+    "SELECT total_booking_amount FROM bookings WHERE booking_status NOT IN ('Cancelled', 'Rejected')"
   );
 
   const totalPaymentsCollected = transactions.reduce((acc, tx) => acc + tx.amount, 0);

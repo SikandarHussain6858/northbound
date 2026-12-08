@@ -1,4 +1,6 @@
-export type BookingStatus = 'Pending' | 'Confirmed' | 'Cancelled';
+import type { TripCustomField, TripPolicy } from './trip';
+
+export type BookingStatus = 'Pending' | 'Confirmed' | 'Rejected' | 'Cancelled';
 export type PaymentStatus = 'Paid' | 'Unpaid';
 export type PaymentMethod = 'Cash' | 'Bank Transfer';
 
@@ -27,7 +29,58 @@ export interface BookingAuditLog {
 export interface CustomAnswer {
   fieldId: string;
   label: string;
-  value: string | number | boolean;
+  fieldType?: string;
+  value: string | number | boolean | string[];
+  fileId?: string;
+  fileName?: string;
+  fileUrl?: string;
+  mimeType?: string;
+}
+
+export interface PolicyAcknowledgement {
+  policyId: string;
+  title: string;
+  accepted: boolean;
+  acceptedAt: string;
+}
+
+export interface BookingUploadedFile {
+  fieldId: string;
+  label: string;
+  fileId: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  url: string;
+}
+
+export interface BookingInternalNote {
+  id: number;
+  bookingId: string;
+  author: string;
+  content: string;
+  createdAt: string;
+}
+
+export interface BookingEmailLog {
+  id: number;
+  template: string;
+  recipientEmail: string;
+  subject: string;
+  status: string;
+  provider: string;
+  errorMessage?: string;
+  attachmentName?: string;
+  attempts: number;
+  createdAt: string;
+}
+
+export interface BookingFormSnapshot {
+  versionNumber: number;
+  fields: TripCustomField[];
+  policies: TripPolicy[];
+  receiptUploadEnabled: boolean;
+  paymentInstructions?: string;
 }
 
 export interface Booking {
@@ -43,10 +96,21 @@ export interface Booking {
   totalBookingAmount: number;
   formattedAmount: string;        // e.g., "PKR 178,000"
   bookingDate: string;            // ISO date string
-  bookingStatus: BookingStatus;   // Pending | Confirmed | Cancelled
+  bookingStatus: BookingStatus;   // Pending | Confirmed | Rejected | Cancelled
   payment: PaymentDetails;
   specialRequests?: string;
   customAnswers?: CustomAnswer[]; // Customer responses to Google Form style trip questions
+  formVersionId?: string;
+  formVersionNumber?: number;
+  formSnapshot?: BookingFormSnapshot;
+  policyAcknowledgements?: PolicyAcknowledgement[];
+  uploadedFiles?: BookingUploadedFile[];
+  rejectionReason?: string;
+  internalNotes?: BookingInternalNote[];
+  boardingPassFileId?: string;
+  boardingPassAvailable?: boolean;
+  confirmationEmailSentAt?: string;
+  emailLogs?: BookingEmailLog[];
   paymentReceiptUrl?: string;
   paymentReference?: string;
   paymentVerifiedAt?: string;

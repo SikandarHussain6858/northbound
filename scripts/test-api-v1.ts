@@ -21,15 +21,15 @@ async function runTests() {
     assert.equal(health.bookings, 4);
     console.log('✓ GET /api/health');
 
-    // 2. Public trips with live seat counts
+    // 2. Public trips with unlimited capacity
     const tripsRes = await fetch(`${baseUrl}/trips`);
     assert.equal(tripsRes.status, 200);
-    const { trips } = (await tripsRes.json()) as { trips: Array<{ id: string; spotsLeft: number; pricePerPerson: number }> };
+    const { trips } = (await tripsRes.json()) as { trips: Array<{ id: string; unlimitedCapacity: boolean; pricePerPerson: number }> };
     assert.equal(trips.length, 4);
     const hunza = trips.find((t) => t.id === 'hunza-autumn');
     assert.ok(hunza, 'hunza-autumn trip should exist');
-    assert.equal(hunza.spotsLeft, 10);
-    console.log('✓ GET /api/trips (4 seeded trips, accurate spotsLeft)');
+    assert.equal(hunza.unlimitedCapacity, true);
+    console.log('✓ GET /api/trips (4 seeded trips, unlimited capacity)');
 
     // 3. Reject missing required custom questionnaire field -> 400
     const invalidBookingRes = await fetch(`${baseUrl}/bookings`, {
@@ -47,8 +47,8 @@ async function runTests() {
     assert.equal(invalidBookingRes.status, 400);
     console.log('✓ POST /api/bookings rejects missing required custom fields (400)');
 
-    // 4. Reject overbooking -> 409
-    const overbookRes = await fetch(`${baseUrl}/bookings`, {
+    // 4. Unlimited capacity: large group booking succeeds -> 201
+    const largeGroupRes = await fetch(`${baseUrl}/bookings`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -56,7 +56,7 @@ async function runTests() {
         customerName: 'Big Group',
         phoneNumber: '+92 300 1112233',
         email: 'group@example.com',
-        numberOfParticipants: 11,
+        numberOfParticipants: 15,
         customAnswers: [
           { fieldId: 'cf-cnic', label: 'CNIC / Passport Number', value: '35201-1234567-1' },
           { fieldId: 'cf-emergency', label: 'Emergency Contact Person & Phone', value: 'Ali 03001234567' },
@@ -65,10 +65,10 @@ async function runTests() {
         ]
       })
     });
-    assert.equal(overbookRes.status, 409);
-    console.log('✓ POST /api/bookings blocks overbooking (409)');
+    assert.equal(largeGroupRes.status, 201);
+    console.log('✓ POST /api/bookings allows unlimited capacity (201 for 15 participants)');
 
-    // 5. Valid booking creation -> 201 and spotsLeft decrements
+    // 5. Valid booking creation -> 201
     const validRes = await fetch(`${baseUrl}/bookings`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -90,13 +90,11 @@ async function runTests() {
     assert.equal(validRes.status, 201);
     const createdPayload = (await validRes.json()) as {
       booking: { id: string; bookingReference: string; totalBookingAmount: number; bookingStatus: string };
-      tripSpotsLeft: number;
     };
     assert.match(createdPayload.booking.bookingReference, /^NB-\d{4}-\d{4,}$/);
     assert.equal(createdPayload.booking.totalBookingAmount, 89000 * 3);
     assert.equal(createdPayload.booking.bookingStatus, 'Pending');
-    assert.equal(createdPayload.tripSpotsLeft, 7);
-    console.log(`✓ POST /api/bookings created ${createdPayload.booking.bookingReference} & updated spotsLeft to 7`);
+    console.log(`✓ POST /api/bookings created ${createdPayload.booking.bookingReference}`);
 
     // 6. Admin guard -> 401 without token
     const unauthRes = await fetch(`${baseUrl}/admin/bookings`);
@@ -130,8 +128,8 @@ async function runTests() {
       bookings: Array<{ id: string }>;
       counts: { total: number; pending: number; confirmed: number; cancelled: number };
     };
-    assert.equal(adminList.counts.total, 5);
-    assert.equal(adminList.counts.pending, 2);
+    assert.equal(adminList.counts.total, 6);
+    assert.equal(adminList.counts.pending, 3);
     assert.ok(adminList.bookings.some((b) => b.id === createdPayload.booking.id));
     console.log('✓ GET /api/admin/bookings returns new booking & accurate counts');
 
@@ -160,9 +158,8 @@ async function runTests() {
     assert.equal(cancelRes.status, 200);
 
     const tripAfterCancelRes = await fetch(`${baseUrl}/trips/hunza-autumn`);
-    const tripAfterCancel = (await tripAfterCancelRes.json()) as { trip: { spotsLeft: number } };
-    assert.equal(tripAfterCancel.trip.spotsLeft, 10);
-    console.log('✓ PATCH /api/admin/bookings/:id/status updates auditTrail & releases cancelled seats');
+    assert.equal(tripAfterCancelRes.status, 200);
+    console.log('✓ PATCH /api/admin/bookings/:id/status updates auditTrail');
 
     console.log('\nAll Version 1 API integration tests passed!');
   } finally {

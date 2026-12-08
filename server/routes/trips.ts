@@ -1,19 +1,30 @@
 import { Router } from 'express';
+import crypto from 'node:crypto';
 import type { AppDatabase } from '../db.js';
-import { getLiveTripById, mapTripRow, type TripRow } from '../mappers.js';
+import {
+  getLatestFormVersion,
+  getLatestPublishedFormVersion,
+  getLiveTripById,
+  mapFormVersionRow,
+  mapTripRow,
+  type TripFormVersionRow,
+  type TripRow
+} from '../mappers.js';
 import { createRequireAdminAuth } from '../middleware/auth.js';
-import type { TripCustomField, TripStatus } from '../../src/types/trip.js';
+import type { TripCustomField, TripPolicy, TripStatus } from '../../src/types/trip.js';
 import type { CustomAnswer } from '../../src/types/booking.js';
 
-const VALID_STATUSES: TripStatus[] = ['Draft', 'Published', 'Completed'];
+const VALID_STATUSES: TripStatus[] = ['Draft', 'Published', 'Archived', 'Completed'];
 
 function slugify(text: string): string {
-  return text
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 60) || 'expedition';
+  return (
+    text
+      .toLowerCase()
+      .trim()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 60) || 'expedition'
+  );
 }
 
 function escapeCsvCell(value: unknown): string {
@@ -22,6 +33,92 @@ function escapeCsvCell(value: unknown): string {
     return `"${str.replace(/"/g, '""')}"`;
   }
   return str;
+}
+
+function deriveDatesAndDuration(
+  departureDate: string,
+  returnDate: string,
+  datesInput?: string,
+  durationInput?: string
+): { dates: string; duration: string } {
+  let dates = (datesInput || '').trim();
+  let duration = (durationInput || '').trim();
+
+  if (departureDate && returnDate && (!dates || !duration)) {
+    const d1 = new Date(departureDate);
+    const d2 = new Date(returnDate);
+    if (!Number.isNaN(d1.getTime()) && !Number.isNaN(d2.getTime())) {
+      const diffDays = Math.max(1, Math.ceil(Math.abs(d2.getTime() - d1.getTime()) / (1000 * 60 * 60 * 24)) + 1);
+      if (!duration) {
+        duration = `${diffDays} Days / ${Math.max(0, diffDays - 1)} Nights`;
+      }
+      if (!dates) {
+        const opts: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric', year: 'numeric' };
+        dates = `${d1.toLocaleDateString('en-US', opts)} - ${d2.toLocaleDateString('en-US', opts)}`;
+      }
+    }
+  }
+
+  return {
+    dates: dates || `${departureDate} - ${returnDate}`,
+    duration: duration || 'Multi-day Expedition'
+  };
+}
+
+function normalizeFields(raw: unknown): TripCustomField[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((f): f is Record<string, unknown> => Boolean(f && typeof f === 'object'))
+    .map((f, idx) => ({
+      id: typeof f.id === 'string' && f.id.trim() ? f.id.trim() : `cf-${idx + 1}`,
+      label: typeof f.label === 'string' ? f.label.trim() : '',
+      type: (typeof f.type === 'string' ? f.type : 'short_text') as TripCustomField['type'],
+      required: Boolean(f.required),
+      options: Array.isArray(f.options)
+        ? f.options.map((o) => String(o).trim()).filter(Boolean)
+        : undefined,
+      placeholder: typeof f.placeholder === 'string' ? f.placeholder : undefined,
+      helpText: typeof f.helpText === 'string' ? f.helpText : undefined
+    }))
+    .filter((f) => f.label.length > 0);
+}
+
+function normalizePolicies(raw: unknown): TripPolicy[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((p): p is Record<string, unknown> => Boolean(p && typeof p === 'object'))
+    .map((p, idx) => ({
+      id: typeof p.id === 'string' && p.id.trim() ? p.id.trim() : `pol-${idx + 1}`,
+      title: typeof p.title === 'string' ? p.title.trim() : '',
+      content: typeof p.content === 'string' ? p.content.trim() : '',
+      required: Boolean(p.required)
+    }))
+    .filter((p) => p.title.length > 0 || p.content.length > 0);
+}
+
+function formConfigChanged(
+  latest: {
+    fields: TripCustomField[];
+    policies: TripPolicy[];
+    receiptUploadEnabled: boolean;
+    receiptUploadRequired: boolean;
+    paymentInstructions?: string;
+  },
+  next: {
+    fields: TripCustomField[];
+    policies: TripPolicy[];
+    receiptUploadEnabled: boolean;
+    receiptUploadRequired: boolean;
+    paymentInstructions?: string;
+  }
+): boolean {
+  return (
+    JSON.stringify(latest.fields) !== JSON.stringify(next.fields) ||
+    JSON.stringify(latest.policies) !== JSON.stringify(next.policies) ||
+    latest.receiptUploadEnabled !== next.receiptUploadEnabled ||
+    latest.receiptUploadRequired !== next.receiptUploadRequired ||
+    (latest.paymentInstructions || '') !== (next.paymentInstructions || '')
+  );
 }
 
 export function createTripsRouter(db: AppDatabase): Router {
@@ -33,7 +130,7 @@ export function createTripsRouter(db: AppDatabase): Router {
         `
         SELECT
           t.*,
-          COALESCE(SUM(CASE WHEN b.booking_status != 'Cancelled' THEN b.number_of_participants ELSE 0 END), 0) AS booked_seats
+          COALESCE(SUM(CASE WHEN b.booking_status NOT IN ('Cancelled', 'Rejected') THEN b.number_of_participants ELSE 0 END), 0) AS booked_seats
         FROM trips t
         LEFT JOIN bookings b ON b.trip_id = t.id
         WHERE t.status = 'Published'
@@ -56,6 +153,18 @@ export function createTripsRouter(db: AppDatabase): Router {
         res.status(404).json({ error: 'Expedition not found.' });
         return;
       }
+
+      const publishedVersion = await getLatestPublishedFormVersion(db, id);
+      if (publishedVersion) {
+        trip.customFields = publishedVersion.fields;
+        trip.policies = publishedVersion.policies;
+        trip.receiptUploadEnabled = publishedVersion.receiptUploadEnabled;
+        trip.receiptUploadRequired = publishedVersion.receiptUploadRequired;
+        trip.paymentInstructions = publishedVersion.paymentInstructions ?? trip.paymentInstructions;
+        trip.activeFormVersionId = publishedVersion.id;
+        trip.activeFormVersionNumber = publishedVersion.versionNumber;
+      }
+
       res.json({ trip });
     } catch (err) {
       next(err);
@@ -75,7 +184,7 @@ export function createAdminTripsRouter(db: AppDatabase): Router {
         `
         SELECT
           t.*,
-          COALESCE(SUM(CASE WHEN b.booking_status != 'Cancelled' THEN b.number_of_participants ELSE 0 END), 0) AS booked_seats
+          COALESCE(SUM(CASE WHEN b.booking_status NOT IN ('Cancelled', 'Rejected') THEN b.number_of_participants ELSE 0 END), 0) AS booked_seats
         FROM trips t
         LEFT JOIN bookings b ON b.trip_id = t.id
         GROUP BY t.id
@@ -89,28 +198,67 @@ export function createAdminTripsRouter(db: AppDatabase): Router {
     }
   });
 
+  router.get('/:id/form-versions', async (req, res, next) => {
+    try {
+      const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+      const trip = await getLiveTripById(db, id);
+      if (!trip) {
+        res.status(404).json({ error: 'Expedition not found.' });
+        return;
+      }
+
+      const rows = await db.all<TripFormVersionRow>(
+        `
+        SELECT
+          fv.*,
+          COUNT(b.id) AS submission_count
+        FROM trip_form_versions fv
+        LEFT JOIN bookings b ON b.form_version_id = fv.id
+        WHERE fv.trip_id = ?
+        GROUP BY fv.id
+        ORDER BY fv.version_number DESC
+      `,
+        id
+      );
+
+      res.json({ versions: rows.map(mapFormVersionRow) });
+    } catch (err) {
+      next(err);
+    }
+  });
+
   router.post('/', async (req, res, next) => {
     try {
       const body = req.body ?? {};
       const title = typeof body.title === 'string' ? body.title.trim() : '';
       const destination = typeof body.destination === 'string' ? body.destination.trim() : '';
-      const location = typeof body.location === 'string' ? body.location.trim() : '';
-      const season = body.season === 'autumn-winter' || body.season === 'spring-summer' ? body.season : 'spring-summer';
-      const dates = typeof body.dates === 'string' ? body.dates.trim() : '';
+      const location =
+        typeof body.location === 'string' && body.location.trim()
+          ? body.location.trim()
+          : `${destination} · Northern Pakistan`;
+      const season =
+        body.season === 'autumn-winter' || body.season === 'spring-summer'
+          ? body.season
+          : 'spring-summer';
       const departureDate = typeof body.departureDate === 'string' ? body.departureDate.trim() : '';
       const returnDate = typeof body.returnDate === 'string' ? body.returnDate.trim() : '';
-      const duration = typeof body.duration === 'string' ? body.duration.trim() : '';
+      const { dates, duration } = deriveDatesAndDuration(
+        departureDate,
+        returnDate,
+        typeof body.dates === 'string' ? body.dates : undefined,
+        typeof body.duration === 'string' ? body.duration : undefined
+      );
       const pricePerPerson = Number(body.pricePerPerson);
-      const totalSeats = Number(body.totalSeats);
+      const totalSeats = Number.isInteger(Number(body.totalSeats)) && Number(body.totalSeats) > 0 ? Number(body.totalSeats) : 0;
       const image = typeof body.image === 'string' ? body.image.trim() : '';
       const description = typeof body.description === 'string' ? body.description.trim() : '';
 
-      if (!title || !destination || !location || !dates || !departureDate || !returnDate || !duration || !image || !description) {
-        res.status(400).json({ error: 'Missing required expedition fields.' });
+      if (!title || !destination || !departureDate || !returnDate || !image || !description) {
+        res.status(400).json({ error: 'Missing required expedition fields (title, destination, dates, image, description).' });
         return;
       }
-      if (!Number.isFinite(pricePerPerson) || pricePerPerson < 0 || !Number.isInteger(totalSeats) || totalSeats < 1) {
-        res.status(400).json({ error: 'Price per person and total seats must be valid positive numbers.' });
+      if (!Number.isFinite(pricePerPerson) || pricePerPerson < 0) {
+        res.status(400).json({ error: 'Price per person must be a valid non-negative number.' });
         return;
       }
 
@@ -130,48 +278,93 @@ export function createAdminTripsRouter(db: AppDatabase): Router {
       const groupSize =
         typeof body.groupSize === 'string' && body.groupSize.trim()
           ? body.groupSize.trim()
-          : `Max ${totalSeats} explorers`;
+          : 'Open Group (Unlimited)';
 
-      await db.run(
-        `
-        INSERT INTO trips (
-          id, title, destination, location, season, dates, departure_date, return_date,
-          duration, price_per_person, formatted_price, group_size, total_seats,
-          badge, badge_color, image, fallback_image, additional_images_json,
-          description, highlights_json, itinerary_json, included_json, excluded_json,
-          instructions_json, custom_fields_json, whatsapp_group_link, status, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `,
-        tripId,
-        title,
-        destination,
-        location,
-        season,
-        dates,
-        departureDate,
-        returnDate,
-        duration,
-        pricePerPerson,
-        formattedPrice,
-        groupSize,
-        totalSeats,
-        typeof body.badge === 'string' && body.badge.trim() ? body.badge.trim() : null,
-        typeof body.badgeColor === 'string' && body.badgeColor.trim() ? body.badgeColor.trim() : null,
-        image,
-        typeof body.fallbackImage === 'string' && body.fallbackImage.trim() ? body.fallbackImage.trim() : null,
-        JSON.stringify(Array.isArray(body.additionalImages) ? body.additionalImages : []),
-        description,
-        JSON.stringify(Array.isArray(body.highlights) ? body.highlights : []),
-        JSON.stringify(Array.isArray(body.itinerary) ? body.itinerary : []),
-        JSON.stringify(Array.isArray(body.included) ? body.included : []),
-        JSON.stringify(Array.isArray(body.excluded) ? body.excluded : []),
-        JSON.stringify(Array.isArray(body.instructions) ? body.instructions : []),
-        JSON.stringify(Array.isArray(body.customFields) ? body.customFields : []),
-        typeof body.whatsappGroupLink === 'string' && body.whatsappGroupLink.trim() ? body.whatsappGroupLink.trim() : null,
-        status,
-        now,
-        now
-      );
+      const customFields = normalizeFields(body.customFields);
+      const policies = normalizePolicies(body.policies);
+      const activities = Array.isArray(body.activities)
+        ? body.activities.map((a: unknown) => String(a).trim()).filter(Boolean)
+        : [];
+      const receiptUploadEnabled = body.receiptUploadEnabled !== false;
+      const receiptUploadRequired = Boolean(body.receiptUploadRequired) && receiptUploadEnabled;
+      const paymentInstructions =
+        typeof body.paymentInstructions === 'string' && body.paymentInstructions.trim()
+          ? body.paymentInstructions.trim()
+          : null;
+
+      const versionId = `fv_${tripId}_v1_${crypto.randomBytes(3).toString('hex')}`;
+      const isPublishedFlag = status === 'Published' ? 1 : 0;
+
+      await db.transaction(async (tx) => {
+        await tx.run(
+          `
+          INSERT INTO trips (
+            id, title, destination, location, season, dates, departure_date, return_date,
+            duration, price_per_person, formatted_price, group_size, total_seats,
+            badge, badge_color, image, fallback_image, additional_images_json,
+            description, activities_json, highlights_json, itinerary_json, included_json, excluded_json,
+            instructions_json, policies_json, receipt_upload_enabled, receipt_upload_required,
+            payment_instructions, active_form_version_id, active_form_version_number,
+            custom_fields_json, whatsapp_group_link, status, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `,
+          tripId,
+          title,
+          destination,
+          location,
+          season,
+          dates,
+          departureDate,
+          returnDate,
+          duration,
+          pricePerPerson,
+          formattedPrice,
+          groupSize,
+          totalSeats,
+          typeof body.badge === 'string' && body.badge.trim() ? body.badge.trim() : null,
+          typeof body.badgeColor === 'string' && body.badgeColor.trim() ? body.badgeColor.trim() : null,
+          image,
+          typeof body.fallbackImage === 'string' && body.fallbackImage.trim() ? body.fallbackImage.trim() : null,
+          JSON.stringify(Array.isArray(body.additionalImages) ? body.additionalImages : []),
+          description,
+          JSON.stringify(activities),
+          JSON.stringify(Array.isArray(body.highlights) ? body.highlights : []),
+          JSON.stringify(Array.isArray(body.itinerary) ? body.itinerary : []),
+          JSON.stringify(Array.isArray(body.included) ? body.included : []),
+          JSON.stringify(Array.isArray(body.excluded) ? body.excluded : []),
+          JSON.stringify(Array.isArray(body.instructions) ? body.instructions : []),
+          JSON.stringify(policies),
+          receiptUploadEnabled ? 1 : 0,
+          receiptUploadRequired ? 1 : 0,
+          paymentInstructions,
+          versionId,
+          1,
+          JSON.stringify(customFields),
+          typeof body.whatsappGroupLink === 'string' && body.whatsappGroupLink.trim() ? body.whatsappGroupLink.trim() : null,
+          status,
+          now,
+          now
+        );
+
+        await tx.run(
+          `
+          INSERT INTO trip_form_versions (
+            id, trip_id, version_number, fields_json, policies_json,
+            receipt_upload_enabled, receipt_upload_required, payment_instructions,
+            is_published, created_at
+          ) VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?)
+        `,
+          versionId,
+          tripId,
+          JSON.stringify(customFields),
+          JSON.stringify(policies),
+          receiptUploadEnabled ? 1 : 0,
+          receiptUploadRequired ? 1 : 0,
+          paymentInstructions,
+          isPublishedFlag,
+          now
+        );
+      });
 
       const trip = await getLiveTripById(db, tripId);
       res.status(201).json({ trip });
@@ -193,18 +386,29 @@ export function createAdminTripsRouter(db: AppDatabase): Router {
       const title = typeof body.title === 'string' ? body.title.trim() : existing.title;
       const destination = typeof body.destination === 'string' ? body.destination.trim() : existing.destination;
       const location = typeof body.location === 'string' ? body.location.trim() : existing.location;
-      const season = body.season === 'autumn-winter' || body.season === 'spring-summer' ? body.season : existing.season;
-      const dates = typeof body.dates === 'string' ? body.dates.trim() : existing.dates;
+      const season =
+        body.season === 'autumn-winter' || body.season === 'spring-summer'
+          ? body.season
+          : existing.season;
       const departureDate = typeof body.departureDate === 'string' ? body.departureDate.trim() : existing.departureDate;
       const returnDate = typeof body.returnDate === 'string' ? body.returnDate.trim() : existing.returnDate;
-      const duration = typeof body.duration === 'string' ? body.duration.trim() : existing.duration;
-      const pricePerPerson = body.pricePerPerson !== undefined ? Number(body.pricePerPerson) : existing.pricePerPerson;
-      const totalSeats = body.totalSeats !== undefined ? Number(body.totalSeats) : existing.totalSeats;
+      const { dates, duration } = deriveDatesAndDuration(
+        departureDate,
+        returnDate,
+        typeof body.dates === 'string' ? body.dates : existing.dates,
+        typeof body.duration === 'string' ? body.duration : existing.duration
+      );
+      const pricePerPerson =
+        body.pricePerPerson !== undefined ? Number(body.pricePerPerson) : existing.pricePerPerson;
+      const totalSeats =
+        body.totalSeats !== undefined && Number.isInteger(Number(body.totalSeats))
+          ? Number(body.totalSeats)
+          : existing.totalSeats;
       const image = typeof body.image === 'string' ? body.image.trim() : existing.image;
       const description = typeof body.description === 'string' ? body.description.trim() : existing.description;
 
-      if (!Number.isFinite(pricePerPerson) || pricePerPerson < 0 || !Number.isInteger(totalSeats) || totalSeats < 1) {
-        res.status(400).json({ error: 'Price per person and total seats must be valid positive numbers.' });
+      if (!Number.isFinite(pricePerPerson) || pricePerPerson < 0) {
+        res.status(400).json({ error: 'Price per person must be a valid non-negative number.' });
         return;
       }
 
@@ -219,46 +423,171 @@ export function createAdminTripsRouter(db: AppDatabase): Router {
           : existing.groupSize;
       const now = new Date().toISOString();
 
-      await db.run(
-        `
-        UPDATE trips SET
-          title = ?, destination = ?, location = ?, season = ?, dates = ?,
-          departure_date = ?, return_date = ?, duration = ?, price_per_person = ?,
-          formatted_price = ?, group_size = ?, total_seats = ?, badge = ?, badge_color = ?,
-          image = ?, fallback_image = ?, additional_images_json = ?, description = ?,
-          highlights_json = ?, itinerary_json = ?, included_json = ?, excluded_json = ?,
-          instructions_json = ?, custom_fields_json = ?, whatsapp_group_link = ?, status = ?, updated_at = ?
-        WHERE id = ?
-      `,
-        title,
-        destination,
-        location,
-        season,
-        dates,
-        departureDate,
-        returnDate,
-        duration,
-        pricePerPerson,
-        formattedPrice,
-        groupSize,
-        totalSeats,
-        body.badge !== undefined ? (body.badge || null) : (existing.badge ?? null),
-        body.badgeColor !== undefined ? (body.badgeColor || null) : (existing.badgeColor ?? null),
-        image,
-        body.fallbackImage !== undefined ? (body.fallbackImage || null) : (existing.fallbackImage ?? null),
-        JSON.stringify(Array.isArray(body.additionalImages) ? body.additionalImages : existing.additionalImages ?? []),
-        description,
-        JSON.stringify(Array.isArray(body.highlights) ? body.highlights : existing.highlights),
-        JSON.stringify(Array.isArray(body.itinerary) ? body.itinerary : existing.itinerary),
-        JSON.stringify(Array.isArray(body.included) ? body.included : existing.included),
-        JSON.stringify(Array.isArray(body.excluded) ? body.excluded : existing.excluded),
-        JSON.stringify(Array.isArray(body.instructions) ? body.instructions : existing.instructions),
-        JSON.stringify(Array.isArray(body.customFields) ? body.customFields : existing.customFields ?? []),
-        body.whatsappGroupLink !== undefined ? (body.whatsappGroupLink || null) : (existing.whatsappGroupLink ?? null),
-        status,
-        now,
-        id
-      );
+      const nextCustomFields =
+        body.customFields !== undefined ? normalizeFields(body.customFields) : existing.customFields ?? [];
+      const nextPolicies =
+        body.policies !== undefined ? normalizePolicies(body.policies) : existing.policies ?? [];
+      const nextActivities =
+        body.activities !== undefined
+          ? Array.isArray(body.activities)
+            ? body.activities.map((a: unknown) => String(a).trim()).filter(Boolean)
+            : []
+          : existing.activities ?? [];
+      const nextReceiptEnabled =
+        body.receiptUploadEnabled !== undefined
+          ? Boolean(body.receiptUploadEnabled)
+          : existing.receiptUploadEnabled ?? true;
+      const nextReceiptRequired =
+        (body.receiptUploadRequired !== undefined
+          ? Boolean(body.receiptUploadRequired)
+          : existing.receiptUploadRequired ?? false) && nextReceiptEnabled;
+      const nextPaymentInstructions =
+        body.paymentInstructions !== undefined
+          ? typeof body.paymentInstructions === 'string' && body.paymentInstructions.trim()
+            ? body.paymentInstructions.trim()
+            : undefined
+          : existing.paymentInstructions;
+
+      await db.transaction(async (tx) => {
+        const latestVersion = await getLatestFormVersion(tx, id);
+        let activeVersionId = latestVersion?.id ?? existing.activeFormVersionId ?? `fv_${id}_v1`;
+        let activeVersionNumber = latestVersion?.versionNumber ?? existing.activeFormVersionNumber ?? 1;
+
+        const nextConfig = {
+          fields: nextCustomFields,
+          policies: nextPolicies,
+          receiptUploadEnabled: nextReceiptEnabled,
+          receiptUploadRequired: nextReceiptRequired,
+          paymentInstructions: nextPaymentInstructions
+        };
+
+        const changed = latestVersion ? formConfigChanged(latestVersion, nextConfig) : true;
+        const isPublishedStatus = status === 'Published';
+
+        if (!latestVersion) {
+          activeVersionId = `fv_${id}_v1_${crypto.randomBytes(3).toString('hex')}`;
+          activeVersionNumber = 1;
+          await tx.run(
+            `
+            INSERT INTO trip_form_versions (
+              id, trip_id, version_number, fields_json, policies_json,
+              receipt_upload_enabled, receipt_upload_required, payment_instructions,
+              is_published, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `,
+            activeVersionId,
+            id,
+            activeVersionNumber,
+            JSON.stringify(nextCustomFields),
+            JSON.stringify(nextPolicies),
+            nextReceiptEnabled ? 1 : 0,
+            nextReceiptRequired ? 1 : 0,
+            nextPaymentInstructions ?? null,
+            isPublishedStatus ? 1 : 0,
+            now
+          );
+        } else if (changed) {
+          const bookingsOnLatest = await tx.get<{ count: number }>(
+            'SELECT COUNT(*) AS count FROM bookings WHERE form_version_id = ?',
+            latestVersion.id
+          );
+          const hasSubmissions = Number(bookingsOnLatest?.count ?? 0) > 0;
+
+          if (latestVersion.isPublished || hasSubmissions) {
+            // Create a new immutable form version so historical submissions retain their original schema
+            activeVersionNumber = latestVersion.versionNumber + 1;
+            activeVersionId = `fv_${id}_v${activeVersionNumber}_${crypto.randomBytes(3).toString('hex')}`;
+            await tx.run(
+              `
+              INSERT INTO trip_form_versions (
+                id, trip_id, version_number, fields_json, policies_json,
+                receipt_upload_enabled, receipt_upload_required, payment_instructions,
+                is_published, created_at
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            `,
+              activeVersionId,
+              id,
+              activeVersionNumber,
+              JSON.stringify(nextCustomFields),
+              JSON.stringify(nextPolicies),
+              nextReceiptEnabled ? 1 : 0,
+              nextReceiptRequired ? 1 : 0,
+              nextPaymentInstructions ?? null,
+              isPublishedStatus ? 1 : 0,
+              now
+            );
+          } else {
+            await tx.run(
+              `
+              UPDATE trip_form_versions SET
+                fields_json = ?, policies_json = ?,
+                receipt_upload_enabled = ?, receipt_upload_required = ?,
+                payment_instructions = ?, is_published = ?
+              WHERE id = ?
+            `,
+              JSON.stringify(nextCustomFields),
+              JSON.stringify(nextPolicies),
+              nextReceiptEnabled ? 1 : 0,
+              nextReceiptRequired ? 1 : 0,
+              nextPaymentInstructions ?? null,
+              isPublishedStatus ? 1 : 0,
+              latestVersion.id
+            );
+          }
+        } else if (isPublishedStatus && !latestVersion.isPublished) {
+          await tx.run('UPDATE trip_form_versions SET is_published = 1 WHERE id = ?', latestVersion.id);
+        }
+
+        await tx.run(
+          `
+          UPDATE trips SET
+            title = ?, destination = ?, location = ?, season = ?, dates = ?,
+            departure_date = ?, return_date = ?, duration = ?, price_per_person = ?,
+            formatted_price = ?, group_size = ?, total_seats = ?, badge = ?, badge_color = ?,
+            image = ?, fallback_image = ?, additional_images_json = ?, description = ?,
+            activities_json = ?, highlights_json = ?, itinerary_json = ?, included_json = ?, excluded_json = ?,
+            instructions_json = ?, policies_json = ?, receipt_upload_enabled = ?, receipt_upload_required = ?,
+            payment_instructions = ?, active_form_version_id = ?, active_form_version_number = ?,
+            custom_fields_json = ?, whatsapp_group_link = ?, status = ?, updated_at = ?
+          WHERE id = ?
+        `,
+          title,
+          destination,
+          location,
+          season,
+          dates,
+          departureDate,
+          returnDate,
+          duration,
+          pricePerPerson,
+          formattedPrice,
+          groupSize,
+          totalSeats,
+          body.badge !== undefined ? body.badge || null : existing.badge ?? null,
+          body.badgeColor !== undefined ? body.badgeColor || null : existing.badgeColor ?? null,
+          image,
+          body.fallbackImage !== undefined ? body.fallbackImage || null : existing.fallbackImage ?? null,
+          JSON.stringify(Array.isArray(body.additionalImages) ? body.additionalImages : existing.additionalImages ?? []),
+          description,
+          JSON.stringify(nextActivities),
+          JSON.stringify(Array.isArray(body.highlights) ? body.highlights : existing.highlights),
+          JSON.stringify(Array.isArray(body.itinerary) ? body.itinerary : existing.itinerary),
+          JSON.stringify(Array.isArray(body.included) ? body.included : existing.included),
+          JSON.stringify(Array.isArray(body.excluded) ? body.excluded : existing.excluded),
+          JSON.stringify(Array.isArray(body.instructions) ? body.instructions : existing.instructions),
+          JSON.stringify(nextPolicies),
+          nextReceiptEnabled ? 1 : 0,
+          nextReceiptRequired ? 1 : 0,
+          nextPaymentInstructions ?? null,
+          activeVersionId,
+          activeVersionNumber,
+          JSON.stringify(nextCustomFields),
+          body.whatsappGroupLink !== undefined ? body.whatsappGroupLink || null : existing.whatsappGroupLink ?? null,
+          status,
+          now,
+          id
+        );
+      });
 
       const trip = await getLiveTripById(db, id);
       res.json({ trip });
@@ -273,7 +602,7 @@ export function createAdminTripsRouter(db: AppDatabase): Router {
       const status = req.body?.status as TripStatus | undefined;
 
       if (!status || !VALID_STATUSES.includes(status)) {
-        res.status(400).json({ error: 'Invalid trip status. Must be Draft, Published, or Completed.' });
+        res.status(400).json({ error: 'Invalid trip status. Must be Draft, Published, Archived, or Completed.' });
         return;
       }
 
@@ -284,6 +613,12 @@ export function createAdminTripsRouter(db: AppDatabase): Router {
       }
 
       await db.run('UPDATE trips SET status = ?, updated_at = ? WHERE id = ?', status, new Date().toISOString(), id);
+      if (status === 'Published') {
+        const latestVersion = await getLatestFormVersion(db, id);
+        if (latestVersion && !latestVersion.isPublished) {
+          await db.run('UPDATE trip_form_versions SET is_published = 1 WHERE id = ?', latestVersion.id);
+        }
+      }
 
       res.json({ trip: await getLiveTripById(db, id) });
     } catch (err) {
@@ -301,7 +636,7 @@ export function createAdminTripsRouter(db: AppDatabase): Router {
       }
 
       const activeRow = await db.get<{ count: number }>(
-        "SELECT COUNT(*) AS count FROM bookings WHERE trip_id = ? AND booking_status != 'Cancelled'",
+        "SELECT COUNT(*) AS count FROM bookings WHERE trip_id = ? AND booking_status NOT IN ('Cancelled', 'Rejected')",
         id
       );
 
@@ -312,7 +647,7 @@ export function createAdminTripsRouter(db: AppDatabase): Router {
         return;
       }
 
-      await db.run("DELETE FROM bookings WHERE trip_id = ? AND booking_status = 'Cancelled'", id);
+      await db.run("DELETE FROM bookings WHERE trip_id = ? AND booking_status IN ('Cancelled', 'Rejected')", id);
       await db.run('DELETE FROM trips WHERE id = ?', id);
       res.json({ deleted: true, id });
     } catch (err) {
@@ -339,6 +674,7 @@ export function createAdminTripsRouter(db: AppDatabase): Router {
         number_of_participants: number;
         total_booking_amount: number;
         booking_date: string;
+        form_version_number: number | null;
         special_requests: string | null;
         custom_answers_json: string;
       }>(
@@ -352,61 +688,89 @@ export function createAdminTripsRouter(db: AppDatabase): Router {
           number_of_participants,
           total_booking_amount,
           booking_date,
+          form_version_number,
           special_requests,
           custom_answers_json
         FROM bookings
         WHERE trip_id = ?
-          AND booking_status != 'Cancelled'
+          AND booking_status NOT IN ('Cancelled', 'Rejected')
           ${statusFilter === 'Confirmed' ? "AND booking_status = 'Confirmed'" : ''}
         ORDER BY booking_date ASC
       `,
         id
       );
 
-    const customFields: TripCustomField[] = trip.customFields ?? [];
-    const customColumns = customFields.map((f) => ({ id: f.id, label: f.label }));
-
-    const headers = [
-      'Booking Ref',
-      'Status',
-      'Customer Name',
-      'Phone',
-      'Email',
-      'Seats',
-      'Amount (PKR)',
-      'Booking Date',
-      'Special Requests',
-      ...customColumns.map((c) => c.label)
-    ];
-
-    const lines: string[] = [headers.map(escapeCsvCell).join(',')];
-
-    for (const row of rows) {
-      let answers: CustomAnswer[] = [];
-      try {
-        answers = JSON.parse(row.custom_answers_json || '[]') as CustomAnswer[];
-      } catch {
-        answers = [];
-      }
-      const answerMap = new Map<string, string>();
-      for (const ans of answers) {
-        answerMap.set(ans.fieldId, typeof ans.value === 'boolean' ? (ans.value ? 'Yes' : 'No') : String(ans.value ?? ''));
+      const customColumnsMap = new Map<string, string>();
+      for (const f of trip.customFields ?? []) {
+        customColumnsMap.set(f.id, f.label);
       }
 
-      const cells = [
-        row.booking_reference,
-        row.booking_status,
-        row.customer_name,
-        row.phone_number,
-        row.email,
-        row.number_of_participants,
-        row.total_booking_amount,
-        row.booking_date,
-        row.special_requests ?? '',
-        ...customColumns.map((c) => answerMap.get(c.id) ?? '')
+      const parsedAnswersPerRow: Array<Map<string, string>> = [];
+      for (const row of rows) {
+        let answers: CustomAnswer[] = [];
+        try {
+          answers = JSON.parse(row.custom_answers_json || '[]') as CustomAnswer[];
+        } catch {
+          answers = [];
+        }
+        const answerMap = new Map<string, string>();
+        for (const ans of answers) {
+          if (!customColumnsMap.has(ans.fieldId)) {
+            customColumnsMap.set(ans.fieldId, ans.label);
+          }
+          let displayVal = '';
+          if (Array.isArray(ans.value)) {
+            displayVal = ans.value.join('; ');
+          } else if (typeof ans.value === 'boolean') {
+            displayVal = ans.value ? 'Yes' : 'No';
+          } else if (ans.fileName) {
+            displayVal = ans.fileName;
+          } else {
+            displayVal = String(ans.value ?? '');
+          }
+          answerMap.set(ans.fieldId, displayVal);
+        }
+        parsedAnswersPerRow.push(answerMap);
+      }
+
+      const customColumns = Array.from(customColumnsMap.entries()).map(([fieldId, label]) => ({
+        id: fieldId,
+        label
+      }));
+
+      const headers = [
+        'Booking Ref',
+        'Status',
+        'Customer Name',
+        'Phone',
+        'Email',
+        'Seats',
+        'Amount (PKR)',
+        'Booking Date',
+        'Special Requests',
+        'Form Version',
+        ...customColumns.map((c) => c.label)
       ];
-      lines.push(cells.map(escapeCsvCell).join(','));
-    }
+
+      const lines: string[] = [headers.map(escapeCsvCell).join(',')];
+
+      rows.forEach((row, index) => {
+        const answerMap = parsedAnswersPerRow[index];
+        const cells = [
+          row.booking_reference,
+          row.booking_status,
+          row.customer_name,
+          row.phone_number,
+          row.email,
+          row.number_of_participants,
+          row.total_booking_amount,
+          row.booking_date,
+          row.special_requests ?? '',
+          row.form_version_number ? `v${row.form_version_number}` : 'v1',
+          ...customColumns.map((c) => answerMap.get(c.id) ?? '')
+        ];
+        lines.push(cells.map(escapeCsvCell).join(','));
+      });
 
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
       res.setHeader('Content-Disposition', `attachment; filename="manifest-${id}.csv"`);

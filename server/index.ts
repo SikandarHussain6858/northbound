@@ -130,6 +130,40 @@ export async function createApp(dbPath?: string) {
     }
   });
 
+  app.get('/api/admin/uploads/files/:id', requireAdminAuth, async (req, res, next) => {
+    try {
+      const rawId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+      const safeId = path.basename(rawId || '');
+      if (!safeId || safeId !== rawId) {
+        res.status(400).json({ error: 'Invalid file ID.' });
+        return;
+      }
+
+      const row = await db.get<{ filename: string; mime_type: string; data: Uint8Array | ArrayBuffer }>(
+        "SELECT filename, mime_type, data FROM media_files WHERE id = ? AND bucket IN ('form_uploads', 'receipts')",
+        safeId
+      );
+
+      if (!row?.data) {
+        res.status(404).json({ error: 'Uploaded file not found.' });
+        return;
+      }
+
+      const buffer =
+        row.data instanceof ArrayBuffer ? Buffer.from(row.data) : Buffer.from(row.data);
+      const isDownload = req.query.download === '1' || req.query.download === 'true';
+      res.setHeader('Content-Type', row.mime_type);
+      res.setHeader(
+        'Content-Disposition',
+        `${isDownload ? 'attachment' : 'inline'}; filename="${row.filename.replace(/"/g, '')}"`
+      );
+      res.setHeader('Cache-Control', 'private, max-age=3600');
+      res.send(buffer);
+    } catch (err) {
+      next(err);
+    }
+  });
+
   // Unknown API route handler
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'API endpoint not found.' });

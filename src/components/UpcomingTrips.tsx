@@ -2,11 +2,14 @@ import React, { useState } from 'react';
 import { Calendar, Users, MapPin, ArrowRight, Compass } from 'lucide-react';
 import { usePublicTrips } from '../services/api';
 
+import type { Trip } from '../types/trip';
+
 interface UpcomingTripsProps {
   onBookTrip?: (tripName: string, price: string) => void;
+  onSelectTrip?: (trip: Trip) => void;
 }
 
-export const UpcomingTrips: React.FC<UpcomingTripsProps> = ({ onBookTrip }) => {
+export const UpcomingTrips: React.FC<UpcomingTripsProps> = ({ onBookTrip, onSelectTrip }) => {
   const [selectedFilter, setSelectedFilter] = useState<'all' | 'autumn-winter' | 'spring-summer'>('all');
   const { trips: allTrips, loading, error, refreshTrips } = usePublicTrips();
 
@@ -144,7 +147,7 @@ export const UpcomingTrips: React.FC<UpcomingTripsProps> = ({ onBookTrip }) => {
                   <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/15 to-transparent" />
 
                   <div className="absolute top-4 right-4 bg-[#0F162A]/85 backdrop-blur-md text-white text-xs font-semibold px-3 py-1.5 rounded-full">
-                    {trip.spotsLeft > 0 ? `${trip.spotsLeft} seats left` : 'Sold Out'}
+                    Open Registration
                   </div>
 
                   <div className="absolute bottom-4 left-5 right-5 flex items-end justify-between text-white gap-4">
@@ -184,24 +187,23 @@ export const UpcomingTrips: React.FC<UpcomingTripsProps> = ({ onBookTrip }) => {
                   </div>
 
                   <div className="flex items-center justify-between pt-4 border-t border-slate-100">
-                    <span className="text-xs font-medium text-slate-500">
-                      {trip.groupSize}
+                    <span className="text-xs font-medium text-emerald-700">
+                      Unlimited capacity
                     </span>
 
                     <button
                       type="button"
-                      disabled={trip.spotsLeft <= 0}
-                      onClick={() =>
-                        onBookTrip?.(trip.title, trip.formattedPrice || trip.price || 'PKR 89,000')
-                      }
-                      className={`inline-flex items-center space-x-2 text-xs sm:text-sm font-semibold px-5 py-2.5 rounded-xl transition-all ${
-                        trip.spotsLeft <= 0
-                          ? 'bg-slate-200 text-slate-500 cursor-not-allowed'
-                          : 'bg-[#0F162A] hover:bg-[#1E293B] text-white'
-                      }`}
+                      onClick={() => {
+                        if (onSelectTrip) {
+                          onSelectTrip(trip);
+                        } else {
+                          onBookTrip?.(trip.title, trip.formattedPrice || trip.price || 'PKR 89,000');
+                        }
+                      }}
+                      className="inline-flex items-center space-x-2 text-xs sm:text-sm font-semibold px-5 py-2.5 rounded-xl transition-all bg-[#0F162A] hover:bg-[#1E293B] text-white"
                     >
-                      <span>{trip.spotsLeft <= 0 ? 'Sold Out' : 'Reserve Seat'}</span>
-                      {trip.spotsLeft > 0 && <ArrowRight className="w-4 h-4" />}
+                      <span>View Details &amp; Register</span>
+                      <ArrowRight className="w-4 h-4" />
                     </button>
                   </div>
                 </div>

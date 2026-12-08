@@ -1,7 +1,12 @@
 import { useState, useEffect, useCallback } from 'react';
-import type { Trip } from '../types/trip';
+import type { Trip, TripFormVersion } from '../types/trip';
 import type { PastTrip } from '../types/pastTrip';
-import type { Booking, BookingStatus, CustomAnswer } from '../types/booking';
+import type {
+  Booking,
+  BookingInternalNote,
+  BookingStatus,
+  CustomAnswer
+} from '../types/booking';
 import type { AdminUser, AuthSession } from '../types/auth';
 import { DEFAULT_COMPANY_SETTINGS, type CompanySettings } from '../types/settings';
 import type {
@@ -31,6 +36,12 @@ export class ApiError extends Error {
   }
 }
 
+export interface FileUploadPayload {
+  fileName: string;
+  mimeType: string;
+  fileBase64: string;
+}
+
 export interface CreateBookingPayload {
   tripId: string;
   customerName: string;
@@ -38,13 +49,18 @@ export interface CreateBookingPayload {
   email: string;
   numberOfParticipants: number;
   specialRequests?: string;
-  customAnswers?: CustomAnswer[];
+  idempotencyKey?: string;
+  customAnswers?: Array<CustomAnswer & { file?: FileUploadPayload }>;
+  policyAcknowledgements?: Array<{ policyId: string; accepted: boolean }>;
+  paymentReceipt?: FileUploadPayload;
+  paymentReference?: string;
 }
 
 export interface BookingCounts {
   total: number;
   pending: number;
   confirmed: number;
+  rejected: number;
   cancelled: number;
 }
 
@@ -283,8 +299,96 @@ export const api = {
     return data.booking;
   },
 
-  async resendBookingEmail(id: string): Promise<{ ok: boolean; template: string; status: string }> {
-    return request<{ ok: boolean; template: string; status: string }>(
+  async approveBooking(id: string, note?: string): Promise<{ booking: Booking; alreadyConfirmed?: boolean }> {
+    return request<{ booking: Booking; alreadyConfirmed?: boolean }>(
+      `/admin/bookings/${encodeURIComponent(id)}/approve`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ note })
+      },
+      true
+    );
+  },
+
+  async rejectBooking(id: string, reason: string): Promise<Booking> {
+    const data = await request<{ booking: Booking }>(
+      `/admin/bookings/${encodeURIComponent(id)}/reject`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ reason })
+      },
+      true
+    );
+    return data.booking;
+  },
+
+  async addBookingNote(id: string, content: string): Promise<{ note: BookingInternalNote; booking: Booking }> {
+    return request<{ note: BookingInternalNote; booking: Booking }>(
+      `/admin/bookings/${encodeURIComponent(id)}/notes`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ content })
+      },
+      true
+    );
+  },
+
+  async getTripFormVersions(tripId: string): Promise<TripFormVersion[]> {
+    const data = await request<{ versions: TripFormVersion[] }>(
+      `/admin/trips/${encodeURIComponent(tripId)}/form-versions`,
+      {},
+      true
+    );
+    return data.versions;
+  },
+
+  async downloadBoardingPassPdf(id: string, bookingReference?: string): Promise<void> {
+    const token = getStoredToken();
+    const response = await fetch(`/api/admin/bookings/${encodeURIComponent(id)}/boarding-pass.pdf`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {}
+    });
+    if (!response.ok) {
+      if (response.status === 401) {
+        window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
+      }
+      let message = 'Failed to download boarding pass PDF.';
+      try {
+        const errData = (await response.json()) as { error?: string };
+        if (errData.error) message = errData.error;
+      } catch {
+        // Ignore
+      }
+      throw new ApiError(response.status, message);
+    }
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `boarding-pass-${bookingReference || id}.pdf`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  },
+
+  async fetchProtectedFileBlobUrl(url: string): Promise<{ blobUrl: string; mimeType: string }> {
+    const token = getStoredToken();
+    const response = await fetch(url, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {}
+    });
+    if (!response.ok) {
+      if (response.status === 401) {
+        window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
+      }
+      throw new ApiError(response.status, 'Failed to load protected file.');
+    }
+    const mimeType = response.headers.get('Content-Type') || 'application/octet-stream';
+    const blob = await response.blob();
+    return { blobUrl: URL.createObjectURL(blob), mimeType };
+  },
+
+  async resendBookingEmail(id: string): Promise<{ ok: boolean; template: string; status: string; provider?: string }> {
+    return request<{ ok: boolean; template: string; status: string; provider?: string }>(
       `/admin/bookings/${encodeURIComponent(id)}/resend-email`,
       { method: 'POST' },
       true
@@ -524,6 +628,8 @@ export const api = {
       formattedAmount: string;
       bookingDate: string;
       bookingStatus: BookingStatus;
+      rejectionReason?: string;
+      boardingPassAvailable?: boolean;
       payment: Booking['payment'];
       specialRequests?: string;
       customAnswers?: CustomAnswer[];
@@ -550,6 +656,33 @@ export const api = {
       },
       false
     );
+  },
+
+  async downloadTrackedBoardingPassPdf(bookingReference: string, contact: string): Promise<void> {
+    const response = await fetch('/api/bookings/track/boarding-pass', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ bookingReference, contact })
+    });
+    if (!response.ok) {
+      let message = 'Failed to download boarding pass PDF.';
+      try {
+        const errData = (await response.json()) as { error?: string };
+        if (errData.error) message = errData.error;
+      } catch {
+        // Ignore
+      }
+      throw new ApiError(response.status, message);
+    }
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `boarding-pass-${bookingReference}.pdf`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
   },
 
   async uploadAdminMedia(

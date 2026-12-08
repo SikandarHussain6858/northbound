@@ -1,7 +1,18 @@
 import React, { useState, useEffect } from 'react';
-import { CheckCircle2, Phone, Mail, User, AlertCircle } from 'lucide-react';
+import {
+  CheckCircle2,
+  Phone,
+  Mail,
+  User,
+  AlertCircle,
+  Upload,
+  ShieldCheck,
+  CreditCard,
+  FileText,
+  X
+} from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
-import { api, notifyTripsRefresh } from '../services/api';
+import { api, notifyTripsRefresh, type FileUploadPayload } from '../services/api';
 import { Booking, CustomAnswer } from '../types/booking';
 import { Trip } from '../types/trip';
 
@@ -11,132 +22,256 @@ interface ReservationModalProps {
   trip: Trip | null;
 }
 
+function readFileAsUploadPayload(file: File): Promise<FileUploadPayload> {
+  return new Promise((resolve, reject) => {
+    if (file.size > 5 * 1024 * 1024) {
+      reject(new Error('File size must be 5 MB or less.'));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      resolve({
+        fileName: file.name,
+        mimeType: file.type,
+        fileBase64: result
+      });
+    };
+    reader.onerror = () => reject(new Error('Could not read the selected file.'));
+    reader.readAsDataURL(file);
+  });
+}
+
 export const ReservationModal: React.FC<ReservationModalProps> = ({
   isOpen,
   onClose,
   trip
 }) => {
+  const [liveTrip, setLiveTrip] = useState<Trip | null>(trip);
+  const [idempotencyKey, setIdempotencyKey] = useState<string>('');
+
   const [customerName, setCustomerName] = useState('');
   const [phoneNumber, setPhoneNumber] = useState('');
   const [email, setEmail] = useState('');
   const [guestsCount, setGuestsCount] = useState<number>(1);
   const [specialRequests, setSpecialRequests] = useState('');
-  const [customAnswers, setCustomAnswers] = useState<Record<string, string | number | boolean>>({});
+  const [customAnswers, setCustomAnswers] = useState<Record<string, string | number | boolean | string[]>>({});
+  const [fileUploads, setFileUploads] = useState<Record<string, FileUploadPayload>>({});
+  const [policyAcks, setPolicyAcks] = useState<Record<string, boolean>>({});
+  const [initialReceiptFile, setInitialReceiptFile] = useState<FileUploadPayload | null>(null);
+  const [paymentRefInput, setPaymentRefInput] = useState('');
+
   const [validationError, setValidationError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [confirmedBooking, setConfirmedBooking] = useState<Booking | null>(null);
-  const [paymentRefInput, setPaymentRefInput] = useState('');
   const [receiptUploading, setReceiptUploading] = useState(false);
   const [receiptUploaded, setReceiptUploaded] = useState(false);
   const [receiptError, setReceiptError] = useState('');
 
   useEffect(() => {
-    if (trip && trip.spotsLeft > 0 && guestsCount > trip.spotsLeft) {
-      setGuestsCount(trip.spotsLeft);
-    }
-  }, [trip, guestsCount]);
+    if (!isOpen || !trip) return;
+    setLiveTrip(trip);
+    setIdempotencyKey(
+      typeof crypto !== 'undefined' && crypto.randomUUID
+        ? crypto.randomUUID()
+        : `idem-${Date.now()}-${Math.random().toString(36).slice(2)}`
+    );
+    let active = true;
+    void api
+      .getPublicTrip(trip.id)
+      .then((fresh) => {
+        if (active) setLiveTrip(fresh);
+      })
+      .catch(() => {
+        // Keep passed trip snapshot
+      });
+    return () => {
+      active = false;
+    };
+  }, [isOpen, trip]);
 
   if (!isOpen || !trip) return null;
 
-  const isSoldOut = trip.spotsLeft <= 0;
-  const maxSelectableGuests = Math.min(6, Math.max(1, trip.spotsLeft));
-  const pricePerPerson = trip.pricePerPerson || 85000;
+  const activeTrip = liveTrip || trip;
+  const pricePerPerson = activeTrip.pricePerPerson || 0;
   const totalAmount = pricePerPerson * guestsCount;
+  const receiptEnabled = activeTrip.receiptUploadEnabled !== false;
+  const receiptRequired = receiptEnabled && Boolean(activeTrip.receiptUploadRequired);
 
-  const handleCustomAnswerChange = (fieldId: string, value: string | number | boolean) => {
+  const handleCustomAnswerChange = (
+    fieldId: string,
+    value: string | number | boolean | string[]
+  ) => {
     setCustomAnswers((prev) => ({
       ...prev,
       [fieldId]: value
     }));
   };
 
+  const handleMultiCheckboxToggle = (fieldId: string, option: string) => {
+    const current = Array.isArray(customAnswers[fieldId]) ? (customAnswers[fieldId] as string[]) : [];
+    const next = current.includes(option)
+      ? current.filter((o) => o !== option)
+      : [...current, option];
+    handleCustomAnswerChange(fieldId, next);
+  };
+
+  const handleFieldFileSelect = async (fieldId: string, file?: File) => {
+    if (!file) return;
+    setValidationError('');
+    try {
+      const payload = await readFileAsUploadPayload(file);
+      setFileUploads((prev) => ({ ...prev, [fieldId]: payload }));
+    } catch (err) {
+      setValidationError(err instanceof Error ? err.message : 'Invalid file.');
+    }
+  };
+
+  const handleInitialReceiptSelect = async (file?: File) => {
+    if (!file) return;
+    setValidationError('');
+    try {
+      const payload = await readFileAsUploadPayload(file);
+      setInitialReceiptFile(payload);
+    } catch (err) {
+      setValidationError(err instanceof Error ? err.message : 'Invalid receipt file.');
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isSubmitting || isSoldOut) return;
+    if (isSubmitting) return;
     setValidationError('');
 
-    // Client-side pre-check for required custom questionnaire fields
-    if (trip.customFields && trip.customFields.length > 0) {
-      for (const field of trip.customFields) {
-        if (field.required) {
-          const val = customAnswers[field.id];
-          if (field.type === 'checkbox') {
-            if (!val) {
-              setValidationError(`Please check and agree to: "${field.label}"`);
-              return;
-            }
-          } else if (val === undefined || val === null || String(val).trim() === '') {
-            setValidationError(`Please answer the required question: "${field.label}"`);
-            return;
-          }
+    const fields = activeTrip.customFields || [];
+    for (const field of fields) {
+      if (field.type === 'file_upload') {
+        if (field.required && !fileUploads[field.id]) {
+          setValidationError(`Please upload the required file: "${field.label}"`);
+          return;
         }
+        continue;
+      }
+
+      if (field.type === 'checkboxes') {
+        const arr = Array.isArray(customAnswers[field.id]) ? (customAnswers[field.id] as string[]) : [];
+        if (field.required && arr.length === 0) {
+          setValidationError(`Please select at least one option for: "${field.label}"`);
+          return;
+        }
+        continue;
+      }
+
+      if (field.type === 'checkbox') {
+        if (field.required && !customAnswers[field.id]) {
+          setValidationError(`Please check and agree to: "${field.label}"`);
+          return;
+        }
+        continue;
+      }
+
+      const val = customAnswers[field.id];
+      if (field.required && (val === undefined || val === null || String(val).trim() === '')) {
+        setValidationError(`Please answer the required question: "${field.label}"`);
+        return;
       }
     }
 
-    const formattedCustomAnswers: CustomAnswer[] = (trip.customFields || []).map((field) => {
-      const val = customAnswers[field.id];
-      return {
-        fieldId: field.id,
-        label: field.label,
-        value: val !== undefined ? val : field.type === 'checkbox' ? false : 'Not answered'
-      };
-    });
+    const policies = activeTrip.policies || [];
+    for (const pol of policies) {
+      if (pol.required && !policyAcks[pol.id]) {
+        setValidationError(`Please acknowledge the required trip policy: "${pol.title}"`);
+        return;
+      }
+    }
+
+    if (receiptRequired && !initialReceiptFile) {
+      setValidationError('Please upload your payment receipt before submitting.');
+      return;
+    }
+
+    const formattedCustomAnswers: Array<CustomAnswer & { file?: FileUploadPayload }> = fields.map(
+      (field) => {
+        if (field.type === 'file_upload') {
+          const filePayload = fileUploads[field.id];
+          return {
+            fieldId: field.id,
+            label: field.label,
+            fieldType: field.type,
+            value: filePayload ? filePayload.fileName : 'No file uploaded',
+            file: filePayload
+          };
+        }
+        const val = customAnswers[field.id];
+        return {
+          fieldId: field.id,
+          label: field.label,
+          fieldType: field.type,
+          value:
+            val !== undefined
+              ? val
+              : field.type === 'checkbox'
+              ? false
+              : field.type === 'checkboxes'
+              ? []
+              : 'Not answered'
+        };
+      }
+    );
+
+    const policyAcknowledgements = policies.map((pol) => ({
+      policyId: pol.id,
+      accepted: Boolean(policyAcks[pol.id])
+    }));
 
     setIsSubmitting(true);
     try {
       const res = await api.createBooking({
-        tripId: trip.id,
+        tripId: activeTrip.id,
         customerName: customerName.trim(),
         phoneNumber: phoneNumber.trim(),
         email: email.trim(),
         numberOfParticipants: guestsCount,
         specialRequests: specialRequests.trim() || undefined,
-        customAnswers: formattedCustomAnswers
+        idempotencyKey,
+        customAnswers: formattedCustomAnswers,
+        policyAcknowledgements,
+        paymentReceipt: receiptEnabled && initialReceiptFile ? initialReceiptFile : undefined,
+        paymentReference: paymentRefInput.trim() || undefined
       });
 
       setConfirmedBooking(res.booking);
+      if (res.booking.paymentReceiptUrl) {
+        setReceiptUploaded(true);
+      }
       notifyTripsRefresh();
     } catch (err) {
       setValidationError(
-        err instanceof Error ? err.message : 'Unable to place reservation. Please try again.'
+        err instanceof Error ? err.message : 'Unable to submit registration. Please try again.'
       );
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  const handleReceiptFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleReceiptFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file || !confirmedBooking) return;
-    if (file.size > 5 * 1024 * 1024) {
-      setReceiptError('File size must be 5 MB or less.');
-      return;
-    }
     setReceiptError('');
     setReceiptUploading(true);
-    const reader = new FileReader();
-    reader.onload = async () => {
-      try {
-        const result = typeof reader.result === 'string' ? reader.result : '';
-        const updated = await api.uploadPaymentProof(confirmedBooking.bookingReference, {
-          paymentReference: paymentRefInput.trim() || undefined,
-          fileName: file.name,
-          mimeType: file.type,
-          fileBase64: result
-        });
-        setConfirmedBooking(updated);
-        setReceiptUploaded(true);
-      } catch (err) {
-        setReceiptError(err instanceof Error ? err.message : 'Failed to upload receipt.');
-      } finally {
-        setReceiptUploading(false);
-      }
-    };
-    reader.onerror = () => {
-      setReceiptError('Could not read the selected file.');
+    try {
+      const payload = await readFileAsUploadPayload(file);
+      const updated = await api.uploadPaymentProof(confirmedBooking.bookingReference, {
+        paymentReference: paymentRefInput.trim() || undefined,
+        ...payload
+      });
+      setConfirmedBooking(updated);
+      setReceiptUploaded(true);
+    } catch (err) {
+      setReceiptError(err instanceof Error ? err.message : 'Failed to upload receipt.');
+    } finally {
       setReceiptUploading(false);
-    };
-    reader.readAsDataURL(file);
+    }
   };
 
   const handleClose = () => {
@@ -147,13 +282,19 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
     setGuestsCount(1);
     setSpecialRequests('');
     setCustomAnswers({});
+    setFileUploads({});
+    setPolicyAcks({});
+    setInitialReceiptFile(null);
+    setPaymentRefInput('');
+    setReceiptUploaded(false);
+    setReceiptError('');
     setValidationError('');
     onClose();
   };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/60 backdrop-blur-sm animate-fadeIn font-poppins overflow-y-auto">
-      <div className="relative w-full max-w-lg bg-white rounded-3xl p-6 sm:p-8 shadow-2xl border border-slate-100 my-6 max-h-[90vh] overflow-y-auto">
+      <div className="relative w-full max-w-xl bg-white rounded-3xl p-6 sm:p-8 shadow-2xl border border-slate-100 my-6 max-h-[92vh] overflow-y-auto">
         <button
           onClick={handleClose}
           className="absolute top-5 right-5 text-slate-400 hover:text-slate-700 text-lg transition-colors p-1"
@@ -168,70 +309,67 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
             </div>
 
             <h3 className="font-volkhov font-bold text-2xl text-[#0F162A]">
-              Reservation Placed!
+              Registration Submitted!
             </h3>
 
             <p className="text-xs sm:text-sm text-slate-600 max-w-sm mx-auto leading-relaxed">
-              Thank you, <strong>{confirmedBooking.customerName}</strong>. Your provisional seat reservation for{' '}
-              <strong>{confirmedBooking.tripTitle}</strong> has been received!
+              Thank you, <strong>{confirmedBooking.customerName}</strong>. Your registration for{' '}
+              <strong>{confirmedBooking.tripTitle}</strong> has been received and an acknowledgement email has been sent.
             </p>
 
             <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200/80 max-w-xs mx-auto text-left space-y-1.5 text-xs">
               <div className="flex justify-between">
-                <span className="text-slate-400">Booking Reference:</span>
+                <span className="text-slate-400">Booking ID:</span>
                 <span className="font-mono font-bold text-slate-900">{confirmedBooking.bookingReference}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-400">Seats Reserved:</span>
+                <span className="text-slate-400">Participants:</span>
                 <span className="font-semibold text-slate-900">{confirmedBooking.numberOfParticipants}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-400">Total Due:</span>
+                <span className="text-slate-400">Total Amount:</span>
                 <span className="font-bold text-slate-900">{confirmedBooking.formattedAmount}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-400">Status:</span>
-                <span className="font-semibold text-amber-700">Pending Review</span>
+                <span className="font-semibold text-amber-700">Pending</span>
               </div>
             </div>
 
-            {/* Optional IBFT Receipt Upload */}
-            <div className="bg-emerald-50/70 p-4 rounded-2xl border border-emerald-200/80 max-w-xs mx-auto text-left space-y-2.5 text-xs">
-              <p className="font-semibold text-emerald-950">
-                Upload IBFT Receipt (Optional)
-              </p>
-              {receiptUploaded ? (
-                <p className="text-emerald-700 font-medium">
-                  Receipt uploaded! Our team will verify and confirm your seat shortly.
+            {receiptEnabled && (
+              <div className="bg-emerald-50/70 p-4 rounded-2xl border border-emerald-200/80 max-w-xs mx-auto text-left space-y-2.5 text-xs">
+                <p className="font-semibold text-emerald-950">
+                  {receiptUploaded ? 'Payment Receipt Uploaded' : 'Upload Payment Receipt (Optional)'}
                 </p>
-              ) : (
-                <>
-                  <input
-                    type="text"
-                    value={paymentRefInput}
-                    onChange={(e) => setPaymentRefInput(e.target.value)}
-                    placeholder="Transaction / IBFT ID (optional)"
-                    className="w-full px-3 py-2 rounded-lg border border-emerald-200 bg-white text-xs text-slate-900 focus:outline-none"
-                  />
-                  <label className="block">
-                    <span className="sr-only">Choose receipt file</span>
+                {receiptUploaded ? (
+                  <p className="text-emerald-700 font-medium">
+                    Receipt received! Your booking remains Pending until our team manually verifies your payment and sends your Boarding Pass PDF.
+                  </p>
+                ) : (
+                  <>
                     <input
-                      type="file"
-                      accept="image/jpeg,image/png,image/webp,application/pdf"
-                      disabled={receiptUploading}
-                      onChange={handleReceiptFileChange}
-                      className="block w-full text-[11px] text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-emerald-700 file:text-white hover:file:bg-emerald-800 cursor-pointer"
+                      type="text"
+                      value={paymentRefInput}
+                      onChange={(e) => setPaymentRefInput(e.target.value)}
+                      placeholder="Transaction / IBFT ID (optional)"
+                      className="w-full px-3 py-2 rounded-lg border border-emerald-200 bg-white text-xs text-slate-900 focus:outline-none"
                     />
-                  </label>
-                  {receiptUploading && <p className="text-emerald-700">Uploading receipt...</p>}
-                  {receiptError && <p className="text-rose-600 font-medium">{receiptError}</p>}
-                </>
-              )}
-            </div>
-
-            <p className="text-xs text-slate-400 pt-2">
-              Our expedition coordinator will contact you via WhatsApp / phone for deposit and itinerary verification.
-            </p>
+                    <label className="block">
+                      <span className="sr-only">Choose receipt file</span>
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp,application/pdf"
+                        disabled={receiptUploading}
+                        onChange={handleReceiptFileChange}
+                        className="block w-full text-[11px] text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-emerald-700 file:text-white hover:file:bg-emerald-800 cursor-pointer"
+                      />
+                    </label>
+                    {receiptUploading && <p className="text-emerald-700">Uploading receipt...</p>}
+                    {receiptError && <p className="text-rose-600 font-medium">{receiptError}</p>}
+                  </>
+                )}
+              </div>
+            )}
 
             <button
               onClick={handleClose}
@@ -243,39 +381,39 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
         ) : (
           <div>
             {/* Modal Title */}
-            <div className="text-center mb-6">
+            <div className="text-center mb-5">
               <div className="flex justify-center mb-2">
                 <BrandLogo variant="dark" imgClassName="h-8" />
               </div>
               <h3 className="font-volkhov font-bold text-2xl text-[#0F162A]">
-                Reserve Your Expedition
+                Trip Registration
               </h3>
               <p className="text-xs text-[#475569] mt-1">
-                Lock in your seat for handcrafted northern journeys
+                Complete the form below to register for this expedition
               </p>
             </div>
 
-            {/* Selected Trip Card Snapshot */}
+            {/* Selected Trip Snapshot */}
             <div className="bg-slate-50 p-4 rounded-2xl border border-slate-100 mb-5 flex items-center space-x-3.5">
               <img
-                src={trip.image}
+                src={activeTrip.image}
                 alt=""
                 onError={(e) => {
-                  (e.target as HTMLImageElement).src = trip.fallbackImage || '/assets/9b93e.png';
+                  (e.target as HTMLImageElement).src = activeTrip.fallbackImage || '/assets/9b93e.png';
                 }}
                 className="w-14 h-14 rounded-xl object-cover flex-shrink-0"
               />
               <div className="flex-1 min-w-0">
                 <h4 className="font-bold text-sm text-[#0F162A] truncate">
-                  {trip.title}
+                  {activeTrip.title}
                 </h4>
                 <div className="flex items-center space-x-2 text-xs text-slate-500 mt-0.5">
-                  <span>{trip.dates}</span>
+                  <span>{activeTrip.dates}</span>
                   <span>·</span>
-                  <span className="font-semibold text-emerald-700">{trip.spotsLeft} seats left</span>
+                  <span className="font-semibold text-emerald-700">Open Registration</span>
                 </div>
                 <div className="font-volkhov font-bold text-sm text-[#0F162A] mt-0.5">
-                  {trip.formattedPrice || `PKR ${pricePerPerson.toLocaleString()}`} / person
+                  {activeTrip.formattedPrice || `PKR ${pricePerPerson.toLocaleString()}`} / person
                 </div>
               </div>
             </div>
@@ -288,7 +426,6 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
               </div>
             )}
 
-            {/* Form */}
             <form onSubmit={handleSubmit} className="space-y-4 text-xs sm:text-sm">
               <div>
                 <label className="block text-xs font-semibold text-[#0F162A] mb-1 uppercase tracking-wider">
@@ -301,7 +438,7 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
                     required
                     value={customerName}
                     onChange={(e) => setCustomerName(e.target.value)}
-                    placeholder="e.g. Maria Johnson"
+                    placeholder="e.g. Ayesha Siddiqui"
                     className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-[#0F162A]/40"
                   />
                 </div>
@@ -346,67 +483,73 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
               <div className="grid grid-cols-2 gap-3 items-center">
                 <div>
                   <label className="block text-xs font-semibold text-[#0F162A] mb-1 uppercase tracking-wider">
-                    Number of Guests
+                    Participants
                   </label>
                   <select
-                    disabled={isSoldOut || isSubmitting}
+                    disabled={isSubmitting}
                     value={guestsCount}
                     onChange={(e) => setGuestsCount(Number(e.target.value))}
-                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-xs sm:text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-[#0F162A]/40 bg-white disabled:bg-slate-100"
+                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-xs sm:text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-[#0F162A]/40 bg-white"
                   >
-                    {Array.from({ length: maxSelectableGuests }).map((_, i) => (
+                    {Array.from({ length: 12 }).map((_, i) => (
                       <option key={i + 1} value={i + 1}>
-                        {i + 1} {i === 0 ? 'Guest' : 'Guests'}
+                        {i + 1} {i === 0 ? 'Participant' : 'Participants'}
                       </option>
                     ))}
                   </select>
                 </div>
 
                 <div className="bg-slate-50 p-3 rounded-xl border border-slate-100 text-right">
-                  <span className="text-[11px] text-slate-500 block">Total Est. Amount</span>
+                  <span className="text-[11px] text-slate-500 block">Total Amount</span>
                   <span className="font-volkhov font-bold text-sm sm:text-base text-[#0F162A]">
                     PKR {totalAmount.toLocaleString()}
                   </span>
                 </div>
               </div>
 
-              {/* Dynamic Google Form Style Custom Trip Questions */}
-              {trip.customFields && trip.customFields.length > 0 && (
+              {/* Dynamic Custom Registration Questions */}
+              {activeTrip.customFields && activeTrip.customFields.length > 0 && (
                 <div className="bg-slate-50/80 p-4 rounded-2xl border border-slate-200/80 space-y-3.5">
-                  <div className="flex items-center space-x-1.5 pb-1 border-b border-slate-200">
+                  <div className="flex items-center justify-between pb-1 border-b border-slate-200">
                     <h4 className="text-xs font-bold text-[#0F162A] uppercase tracking-wider">
-                      Trip Questionnaire & Preferences
+                      Registration Questionnaire
                     </h4>
+                    <span className="text-[10px] font-mono text-slate-500">
+                      Form v{activeTrip.activeFormVersionNumber ?? 1}
+                    </span>
                   </div>
 
-                  <div className="space-y-3">
-                    {trip.customFields.map((field) => (
+                  <div className="space-y-3.5">
+                    {activeTrip.customFields.map((field) => (
                       <div key={field.id} className="space-y-1">
                         {field.type !== 'checkbox' && (
                           <label className="block text-xs font-semibold text-slate-800">
                             {field.label} {field.required && <span className="text-rose-500">*</span>}
                           </label>
                         )}
+                        {field.helpText && (
+                          <p className="text-[11px] text-slate-500">{field.helpText}</p>
+                        )}
 
-                        {field.type === 'text' && (
+                        {(field.type === 'short_text' || field.type === 'text') && (
                           <input
                             type="text"
                             required={field.required}
                             value={(customAnswers[field.id] as string) || ''}
                             onChange={(e) => handleCustomAnswerChange(field.id, e.target.value)}
                             placeholder={field.placeholder || 'Your answer'}
-                            className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-[#0F162A]/40 bg-white"
+                            className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#0F162A]/40"
                           />
                         )}
 
-                        {field.type === 'textarea' && (
+                        {(field.type === 'long_text' || field.type === 'textarea') && (
                           <textarea
                             rows={2}
                             required={field.required}
                             value={(customAnswers[field.id] as string) || ''}
                             onChange={(e) => handleCustomAnswerChange(field.id, e.target.value)}
                             placeholder={field.placeholder || 'Your answer'}
-                            className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-[#0F162A]/40 bg-white"
+                            className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#0F162A]/40"
                           />
                         )}
 
@@ -417,16 +560,26 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
                             value={(customAnswers[field.id] as number) ?? ''}
                             onChange={(e) => handleCustomAnswerChange(field.id, Number(e.target.value))}
                             placeholder={field.placeholder || '0'}
-                            className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-[#0F162A]/40 bg-white"
+                            className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#0F162A]/40"
                           />
                         )}
 
-                        {field.type === 'select' && (
+                        {field.type === 'date' && (
+                          <input
+                            type="date"
+                            required={field.required}
+                            value={(customAnswers[field.id] as string) || ''}
+                            onChange={(e) => handleCustomAnswerChange(field.id, e.target.value)}
+                            className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#0F162A]/40"
+                          />
+                        )}
+
+                        {(field.type === 'dropdown' || field.type === 'select') && (
                           <select
                             required={field.required}
                             value={(customAnswers[field.id] as string) || ''}
                             onChange={(e) => handleCustomAnswerChange(field.id, e.target.value)}
-                            className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#0F162A]/40 bg-white"
+                            className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs sm:text-sm font-medium bg-white focus:outline-none focus:ring-2 focus:ring-[#0F162A]/40"
                           >
                             <option value="">Select an option...</option>
                             {field.options?.map((opt, i) => (
@@ -437,6 +590,78 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
                           </select>
                         )}
 
+                        {field.type === 'multiple_choice' && (
+                          <div className="space-y-1.5 pt-1">
+                            {field.options?.map((opt, i) => (
+                              <label key={i} className="flex items-center space-x-2 text-xs text-slate-800 cursor-pointer">
+                                <input
+                                  type="radio"
+                                  name={`mc-${field.id}`}
+                                  required={field.required}
+                                  checked={customAnswers[field.id] === opt}
+                                  onChange={() => handleCustomAnswerChange(field.id, opt)}
+                                  className="w-3.5 h-3.5 text-slate-900"
+                                />
+                                <span>{opt}</span>
+                              </label>
+                            ))}
+                          </div>
+                        )}
+
+                        {field.type === 'checkboxes' && (
+                          <div className="space-y-1.5 pt-1">
+                            {field.options?.map((opt, i) => {
+                              const selected = Array.isArray(customAnswers[field.id])
+                                ? (customAnswers[field.id] as string[]).includes(opt)
+                                : false;
+                              return (
+                                <label key={i} className="flex items-center space-x-2 text-xs text-slate-800 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={selected}
+                                    onChange={() => handleMultiCheckboxToggle(field.id, opt)}
+                                    className="w-3.5 h-3.5 rounded border-slate-300 text-slate-900"
+                                  />
+                                  <span>{opt}</span>
+                                </label>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        {field.type === 'file_upload' && (
+                          <div className="pt-1">
+                            {fileUploads[field.id] ? (
+                              <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-white border border-emerald-200 text-xs">
+                                <span className="flex items-center space-x-1.5 text-emerald-800 font-medium truncate">
+                                  <FileText className="w-3.5 h-3.5 shrink-0" />
+                                  <span className="truncate">{fileUploads[field.id].fileName}</span>
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setFileUploads((prev) => {
+                                      const next = { ...prev };
+                                      delete next[field.id];
+                                      return next;
+                                    })
+                                  }
+                                  className="text-slate-400 hover:text-rose-600 p-0.5"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            ) : (
+                              <input
+                                type="file"
+                                accept="image/jpeg,image/png,image/webp,application/pdf"
+                                onChange={(e) => void handleFieldFileSelect(field.id, e.target.files?.[0])}
+                                className="block w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-slate-900 file:text-white hover:file:bg-slate-800 cursor-pointer"
+                              />
+                            )}
+                          </div>
+                        )}
+
                         {field.type === 'checkbox' && (
                           <label className="flex items-start space-x-2.5 cursor-pointer pt-1">
                             <input
@@ -444,13 +669,103 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
                               required={field.required}
                               checked={Boolean(customAnswers[field.id])}
                               onChange={(e) => handleCustomAnswerChange(field.id, e.target.checked)}
-                              className="w-4 h-4 mt-0.5 rounded border-slate-300 text-slate-900 focus:ring-slate-900"
+                              className="w-4 h-4 mt-0.5 rounded border-slate-300 text-slate-900"
                             />
                             <span className="text-xs text-slate-800 leading-snug">
                               {field.label} {field.required && <span className="text-rose-500 font-bold">*</span>}
                             </span>
                           </label>
                         )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Payment Instructions & Optional/Required Receipt Upload */}
+              {(activeTrip.paymentInstructions || receiptEnabled) && (
+                <div className="bg-slate-50/80 p-4 rounded-2xl border border-slate-200/80 space-y-3">
+                  <h4 className="text-xs font-bold text-[#0F162A] uppercase tracking-wider flex items-center space-x-1.5">
+                    <CreditCard className="w-4 h-4 text-slate-700" />
+                    <span>Payment &amp; Receipt</span>
+                  </h4>
+
+                  {activeTrip.paymentInstructions && (
+                    <div className="p-3 rounded-xl bg-white border border-slate-200 text-xs text-slate-700 whitespace-pre-line">
+                      {activeTrip.paymentInstructions}
+                    </div>
+                  )}
+
+                  {receiptEnabled && (
+                    <div className="space-y-2">
+                      <label className="block text-xs font-semibold text-slate-800">
+                        Upload Payment Receipt {receiptRequired ? <span className="text-rose-500">*</span> : '(Optional)'}
+                      </label>
+                      <input
+                        type="text"
+                        value={paymentRefInput}
+                        onChange={(e) => setPaymentRefInput(e.target.value)}
+                        placeholder="Transaction / IBFT Reference ID (optional)"
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs"
+                      />
+                      {initialReceiptFile ? (
+                        <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-white border border-emerald-200 text-xs">
+                          <span className="flex items-center space-x-1.5 text-emerald-800 font-medium truncate">
+                            <Upload className="w-3.5 h-3.5 shrink-0" />
+                            <span className="truncate">{initialReceiptFile.fileName}</span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setInitialReceiptFile(null)}
+                            className="text-slate-400 hover:text-rose-600 p-0.5"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ) : (
+                        <input
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp,application/pdf"
+                          onChange={(e) => void handleInitialReceiptSelect(e.target.files?.[0])}
+                          className="block w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-emerald-700 file:text-white hover:file:bg-emerald-800 cursor-pointer"
+                        />
+                      )}
+                      <p className="text-[11px] text-slate-500">
+                        Uploading a receipt does not automatically confirm your booking. Our team verifies payments manually.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Trip Policies & Compulsory Acknowledgements */}
+              {activeTrip.policies && activeTrip.policies.length > 0 && (
+                <div className="bg-slate-50/80 p-4 rounded-2xl border border-slate-200/80 space-y-3">
+                  <h4 className="text-xs font-bold text-[#0F162A] uppercase tracking-wider flex items-center space-x-1.5">
+                    <ShieldCheck className="w-4 h-4 text-slate-700" />
+                    <span>Trip Policies &amp; Acknowledgements</span>
+                  </h4>
+
+                  <div className="space-y-2.5">
+                    {activeTrip.policies.map((pol) => (
+                      <div key={pol.id} className="p-3 rounded-xl bg-white border border-slate-200 space-y-2">
+                        <div className="text-xs font-bold text-slate-900">{pol.title}</div>
+                        <p className="text-[11px] text-slate-600 leading-relaxed">{pol.content}</p>
+                        <label className="flex items-start space-x-2 cursor-pointer pt-1">
+                          <input
+                            type="checkbox"
+                            required={pol.required}
+                            checked={Boolean(policyAcks[pol.id])}
+                            onChange={(e) =>
+                              setPolicyAcks((prev) => ({ ...prev, [pol.id]: e.target.checked }))
+                            }
+                            className="w-4 h-4 mt-0.5 rounded border-slate-300 text-slate-900"
+                          />
+                          <span className="text-xs font-medium text-slate-800">
+                            I have read and agree to this policy{' '}
+                            {pol.required && <span className="text-rose-500 font-bold">*</span>}
+                          </span>
+                        </label>
                       </div>
                     ))}
                   </div>
@@ -472,18 +787,16 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
 
               <button
                 type="submit"
-                disabled={isSubmitting || isSoldOut}
+                disabled={isSubmitting}
                 className="w-full bg-[#0F162A] hover:bg-[#1E293B] text-white font-medium py-3.5 rounded-xl shadow-lg transition-all mt-4 text-sm active:scale-98 disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center space-x-2"
               >
                 {isSubmitting ? (
                   <>
                     <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                    <span>Submitting Reservation...</span>
+                    <span>Submitting Registration...</span>
                   </>
-                ) : isSoldOut ? (
-                  <span>Expedition Sold Out</span>
                 ) : (
-                  <span>Confirm Seat Reservation</span>
+                  <span>Submit Registration</span>
                 )}
               </button>
             </form>

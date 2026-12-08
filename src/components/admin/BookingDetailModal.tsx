@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   X,
   User,
@@ -11,9 +11,15 @@ import {
   CheckCircle2,
   XCircle,
   AlertCircle,
-  FileText
+  FileText,
+  Download,
+  ShieldCheck,
+  MessageSquarePlus,
+  Send,
+  Ticket,
+  Receipt
 } from 'lucide-react';
-import { Booking, BookingStatus } from '../../types/booking';
+import { Booking } from '../../types/booking';
 import { Trip } from '../../types/trip';
 import { api, notifyTripsRefresh } from '../../services/api';
 import { ADMIN_BOOKINGS_UPDATED_EVENT } from './AdminLayout';
@@ -34,29 +40,152 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
   onStatusChanged
 }) => {
   const [statusNote, setStatusNote] = useState('');
+  const [showRejectBox, setShowRejectBox] = useState(false);
+  const [rejectReason, setRejectReason] = useState('');
+  const [internalNoteInput, setInternalNoteInput] = useState('');
   const [actionError, setActionError] = useState('');
+  const [actionNotice, setActionNotice] = useState('');
   const [isUpdating, setIsUpdating] = useState(false);
+
+  const [receiptPreview, setReceiptPreview] = useState<{ blobUrl: string; mimeType: string } | null>(null);
+  const [receiptLoading, setReceiptLoading] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    let createdUrl: string | null = null;
+
+    if (isOpen && booking?.paymentReceiptUrl) {
+      setReceiptLoading(true);
+      void api
+        .fetchProtectedFileBlobUrl(booking.paymentReceiptUrl)
+        .then((res) => {
+          createdUrl = res.blobUrl;
+          if (active) setReceiptPreview(res);
+        })
+        .catch(() => {
+          if (active) setReceiptPreview(null);
+        })
+        .finally(() => {
+          if (active) setReceiptLoading(false);
+        });
+    } else {
+      setReceiptPreview(null);
+    }
+
+    return () => {
+      active = false;
+      if (createdUrl) URL.revokeObjectURL(createdUrl);
+    };
+  }, [isOpen, booking?.id, booking?.paymentReceiptUrl]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setShowRejectBox(false);
+      setRejectReason('');
+      setStatusNote('');
+      setInternalNoteInput('');
+      setActionError('');
+      setActionNotice('');
+    }
+  }, [isOpen, booking?.id]);
 
   if (!isOpen || !booking) return null;
 
-  const handleUpdateStatus = async (newStatus: BookingStatus) => {
+  const handleApprove = async () => {
+    if (isUpdating) return;
+    setActionError('');
+    setActionNotice('');
+    setIsUpdating(true);
+    try {
+      const res = await api.approveBooking(booking.id, statusNote.trim() || undefined);
+      window.dispatchEvent(new Event(ADMIN_BOOKINGS_UPDATED_EVENT));
+      notifyTripsRefresh();
+      onStatusChanged?.(res.booking);
+      setStatusNote('');
+      setActionNotice(
+        res.alreadyConfirmed
+          ? 'Booking is already Confirmed.'
+          : 'Booking approved! Boarding pass PDF generated and confirmation email sent.'
+      );
+    } catch (err: unknown) {
+      setActionError(err instanceof Error ? err.message : 'Failed to approve booking.');
+    } finally {
+      setIsUpdating(false);
+    }
+  };
+
+  const handleReject = async () => {
+    if (isUpdating) return;
+    const trimmed = rejectReason.trim();
+    if (!trimmed) {
+      setActionError('Please enter a rejection reason.');
+      return;
+    }
+    setActionError('');
+    setActionNotice('');
+    setIsUpdating(true);
+    try {
+      const updated = await api.rejectBooking(booking.id, trimmed);
+      window.dispatchEvent(new Event(ADMIN_BOOKINGS_UPDATED_EVENT));
+      notifyTripsRefresh();
+      onStatusChanged?.(updated);
+      setShowRejectBox(false);
+      setRejectReason('');
+      setActionNotice('Booking rejected and rejection email sent to traveler.');
+    } catch (err: unknown) {
+      setActionError(err instanceof Error ? err.message : 'Failed to reject booking.');
+    } finally {
+      setIsUpdating(false);
+    }
+  };
+
+  const handleAddNote = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const content = internalNoteInput.trim();
+    if (!content || isUpdating) return;
+    setActionError('');
+    setIsUpdating(true);
+    try {
+      const res = await api.addBookingNote(booking.id, content);
+      onStatusChanged?.(res.booking);
+      setInternalNoteInput('');
+      setActionNotice('Internal note added.');
+    } catch (err: unknown) {
+      setActionError(err instanceof Error ? err.message : 'Failed to add internal note.');
+    } finally {
+      setIsUpdating(false);
+    }
+  };
+
+  const handleDownloadProtectedFile = async (url: string, filename: string) => {
+    try {
+      const res = await api.fetchProtectedFileBlobUrl(
+        url.includes('?') ? `${url}&download=1` : `${url}?download=1`
+      );
+      const link = document.createElement('a');
+      link.href = res.blobUrl;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(res.blobUrl);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to download file.');
+    }
+  };
+
+  const handleResendEmail = async () => {
     if (isUpdating) return;
     setActionError('');
     setIsUpdating(true);
     try {
-      const updated = await api.updateBookingStatus(
-        booking.id,
-        newStatus,
-        statusNote.trim() || undefined
-      );
-      window.dispatchEvent(new Event(ADMIN_BOOKINGS_UPDATED_EVENT));
-      notifyTripsRefresh();
-      if (onStatusChanged) {
-        onStatusChanged(updated);
-      }
-      setStatusNote('');
-    } catch (err: unknown) {
-      setActionError(err instanceof Error ? err.message : 'Failed to update booking status.');
+      const res = await api.resendBookingEmail(booking.id);
+      const refreshed = await api.getAdminBookings({ search: booking.bookingReference });
+      const updated = refreshed.bookings.find((b) => b.id === booking.id);
+      if (updated) onStatusChanged?.(updated);
+      setActionNotice(`Email (${res.template}) ${res.status} via ${res.provider}.`);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to resend email.');
     } finally {
       setIsUpdating(false);
     }
@@ -73,31 +202,34 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-black/70 backdrop-blur-sm animate-fadeIn font-poppins">
-      <div className="relative w-full max-w-4xl bg-white rounded-2xl shadow-2xl border border-slate-200/80 max-h-[90vh] flex flex-col overflow-hidden">
+      <div className="relative w-full max-w-4xl bg-white rounded-2xl shadow-2xl border border-slate-200/80 max-h-[92vh] flex flex-col overflow-hidden">
         {/* Header */}
         <div className="px-6 py-5 sm:px-8 border-b border-slate-100 flex items-center justify-between flex-shrink-0 bg-white z-10">
-          <div className="flex items-center space-x-3">
-            <div>
-              <div className="flex items-center space-x-2.5">
-                <span className="font-mono font-bold text-lg sm:text-xl text-slate-900">
-                  {booking.bookingReference}
+          <div>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="font-mono font-bold text-lg sm:text-xl text-slate-900">
+                {booking.bookingReference}
+              </span>
+              <span
+                className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold ${
+                  booking.bookingStatus === 'Confirmed'
+                    ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                    : booking.bookingStatus === 'Pending'
+                    ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                    : 'bg-rose-50 text-rose-800 border border-rose-200'
+                }`}
+              >
+                {booking.bookingStatus}
+              </span>
+              {booking.formVersionNumber && (
+                <span className="px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-semibold">
+                  Form v{booking.formVersionNumber}
                 </span>
-                <span
-                  className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold ${
-                    booking.bookingStatus === 'Confirmed'
-                      ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                      : booking.bookingStatus === 'Pending'
-                      ? 'bg-amber-50 text-amber-800 border border-amber-200'
-                      : 'bg-rose-50 text-rose-800 border border-rose-200'
-                  }`}
-                >
-                  {booking.bookingStatus}
-                </span>
-              </div>
-              <p className="text-xs text-slate-400 mt-0.5">
-                Submitted on {formattedBookingDate}
-              </p>
+              )}
             </div>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Submitted on {formattedBookingDate}
+            </p>
           </div>
 
           <button
@@ -109,44 +241,50 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
         </div>
 
         {/* Modal Body */}
-        <div className="p-6 sm:p-8 overflow-y-auto space-y-7 flex-1">
+        <div className="p-6 sm:p-8 overflow-y-auto space-y-6 flex-1">
+          {actionNotice && (
+            <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs sm:text-sm flex items-center space-x-2">
+              <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
+              <span>{actionNotice}</span>
+            </div>
+          )}
+
           {actionError && (
-            <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs sm:text-sm flex items-center space-x-2">
+            <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs sm:text-sm flex items-center space-x-2">
               <AlertCircle className="w-4 h-4 flex-shrink-0" />
               <span>{actionError}</span>
             </div>
           )}
 
+          {booking.bookingStatus === 'Rejected' && booking.rejectionReason && (
+            <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs space-y-1">
+              <div className="font-bold uppercase tracking-wider text-rose-700">Rejection Reason</div>
+              <p className="text-sm">{booking.rejectionReason}</p>
+            </div>
+          )}
+
           {/* Customer & Trip Overview Grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {/* Customer Details Box */}
-            <div className="bg-slate-50/70 p-6 rounded-xl border border-slate-200/70 space-y-4">
+            <div className="bg-slate-50/70 p-5 rounded-xl border border-slate-200/70 space-y-3">
               <h4 className="text-xs font-bold text-slate-500 uppercase tracking-wider flex items-center space-x-2">
                 <User className="w-4 h-4 text-slate-700" />
-                <span>Primary Customer Details</span>
+                <span>Participant Information</span>
               </h4>
-
-              <div className="space-y-3.5 text-sm">
+              <div className="space-y-2.5 text-sm">
                 <div>
-                  <span className="text-slate-400 block text-xs mb-0.5">Full Name</span>
+                  <span className="text-slate-400 block text-xs">Full Name</span>
                   <span className="font-semibold text-slate-900">{booking.customerName}</span>
                 </div>
                 <div>
-                  <span className="text-slate-400 block text-xs mb-0.5">Contact Phone</span>
-                  <a
-                    href={`tel:${booking.phoneNumber}`}
-                    className="font-medium text-slate-900 hover:underline inline-flex items-center space-x-1.5"
-                  >
+                  <span className="text-slate-400 block text-xs">Phone / WhatsApp</span>
+                  <a href={`tel:${booking.phoneNumber}`} className="font-medium text-slate-900 hover:underline inline-flex items-center space-x-1.5">
                     <Phone className="w-3.5 h-3.5 text-slate-400" />
                     <span>{booking.phoneNumber}</span>
                   </a>
                 </div>
                 <div>
-                  <span className="text-slate-400 block text-xs mb-0.5">Email Address</span>
-                  <a
-                    href={`mailto:${booking.email}`}
-                    className="font-medium text-slate-900 hover:underline inline-flex items-center space-x-1.5 break-all"
-                  >
+                  <span className="text-slate-400 block text-xs">Email Address</span>
+                  <a href={`mailto:${booking.email}`} className="font-medium text-slate-900 hover:underline inline-flex items-center space-x-1.5 break-all">
                     <Mail className="w-3.5 h-3.5 text-slate-400 flex-shrink-0" />
                     <span>{booking.email}</span>
                   </a>
@@ -154,37 +292,34 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
               </div>
             </div>
 
-            {/* Expedition & Commercials Box */}
-            <div className="bg-slate-50/70 p-6 rounded-xl border border-slate-200/70 space-y-4">
+            <div className="bg-slate-50/70 p-5 rounded-xl border border-slate-200/70 space-y-3">
               <h4 className="text-xs font-bold text-slate-500 uppercase tracking-wider flex items-center space-x-2">
                 <Compass className="w-4 h-4 text-slate-700" />
-                <span>Selected Expedition Details</span>
+                <span>Expedition &amp; Amount</span>
               </h4>
-
-              <div className="space-y-3.5 text-sm">
+              <div className="space-y-2.5 text-sm">
                 <div>
-                  <span className="text-slate-400 block text-xs mb-0.5">Trip Title</span>
+                  <span className="text-slate-400 block text-xs">Trip</span>
                   <span className="font-bold text-slate-900">{booking.tripTitle}</span>
                 </div>
                 {trip && (
-                  <div className="flex items-center space-x-3 text-xs text-slate-600">
-                    <div className="flex items-center space-x-1.5">
-                      <Calendar className="w-3.5 h-3.5 text-slate-400" />
-                      <span>{trip.dates}</span>
-                    </div>
+                  <div className="flex items-center space-x-2 text-xs text-slate-600">
+                    <Calendar className="w-3.5 h-3.5 text-slate-400" />
+                    <span>{trip.dates}</span>
                     <span>·</span>
                     <span>{trip.duration}</span>
                   </div>
                 )}
-                <div className="pt-3 border-t border-slate-200/70 flex items-center justify-between">
+                <div className="pt-2 border-t border-slate-200/70 flex items-center justify-between">
                   <div>
-                    <span className="text-slate-400 block text-xs mb-0.5">Number of Guests</span>
-                    <span className="font-bold text-slate-900">
-                      {booking.numberOfParticipants} {booking.numberOfParticipants === 1 ? 'Explorer' : 'Explorers'}
+                    <span className="text-slate-400 block text-xs">Participants</span>
+                    <span className="font-bold text-slate-900 inline-flex items-center space-x-1">
+                      <Users className="w-3.5 h-3.5 text-slate-500" />
+                      <span>{booking.numberOfParticipants}</span>
                     </span>
                   </div>
                   <div className="text-right">
-                    <span className="text-slate-400 block text-xs mb-0.5">Total Amount</span>
+                    <span className="text-slate-400 block text-xs">Total Amount</span>
                     <span className="font-volkhov font-bold text-lg text-slate-900">
                       {booking.formattedAmount || `PKR ${booking.totalBookingAmount.toLocaleString()}`}
                     </span>
@@ -194,50 +329,86 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
             </div>
           </div>
 
-          {/* Participant Information Directory */}
-          <div className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden shadow-xs">
-            <div className="p-4 bg-slate-50 border-b border-slate-100 flex items-center justify-between">
+          {/* Manual Payment Verification Panel */}
+          <div className="bg-slate-50/80 p-5 rounded-2xl border border-slate-200/80 space-y-3">
+            <div className="flex items-center justify-between">
               <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center space-x-1.5">
-                <Users className="w-3.5 h-3.5 text-slate-700" />
-                <span>Registered Participants ({booking.participants.length})</span>
+                <Receipt className="w-4 h-4 text-slate-700" />
+                <span>Manual Payment Verification</span>
               </h4>
+              <span
+                className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
+                  booking.payment.status === 'Paid'
+                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                    : 'bg-amber-50 text-amber-800 border border-amber-200'
+                }`}
+              >
+                {booking.payment.status}
+              </span>
             </div>
 
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="bg-slate-50 text-slate-400 text-xs uppercase tracking-wider font-semibold border-b border-slate-100">
-                  <tr>
-                    <th className="px-5 py-3">#</th>
-                    <th className="px-5 py-3">Participant Name</th>
-                    <th className="px-5 py-3">Age</th>
-                    <th className="px-5 py-3">Gender</th>
-                    <th className="px-5 py-3">CNIC / Passport</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 font-medium">
-                  {booking.participants.map((p, idx) => (
-                    <tr key={idx} className="hover:bg-slate-50/60">
-                      <td className="px-5 py-3.5 text-slate-400 font-mono text-xs">{idx + 1}</td>
-                      <td className="px-5 py-3.5 font-bold text-slate-900">{p.name}</td>
-                      <td className="px-5 py-3.5 text-slate-600">{p.age ? `${p.age} yrs` : '—'}</td>
-                      <td className="px-5 py-3.5 text-slate-600">{p.gender || '—'}</td>
-                      <td className="px-5 py-3.5 font-mono text-xs text-slate-700">
-                        {p.cnicOrPassport || 'Not provided'}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            {booking.paymentReference && (
+              <div className="text-xs text-slate-700">
+                <strong>Transaction Reference:</strong>{' '}
+                <span className="font-mono">{booking.paymentReference}</span>
+              </div>
+            )}
+
+            {booking.paymentReceiptUrl ? (
+              <div className="bg-white p-4 rounded-xl border border-slate-200 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-slate-800">Uploaded Payment Receipt</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleDownloadProtectedFile(
+                        booking.paymentReceiptUrl!,
+                        `receipt-${booking.bookingReference}`
+                      )
+                    }
+                    className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Download Receipt</span>
+                  </button>
+                </div>
+
+                {receiptLoading ? (
+                  <p className="text-xs text-slate-400">Loading receipt preview...</p>
+                ) : receiptPreview && receiptPreview.mimeType.startsWith('image/') ? (
+                  <img
+                    src={receiptPreview.blobUrl}
+                    alt="Payment Receipt"
+                    className="max-h-72 rounded-xl border border-slate-200 object-contain bg-slate-50"
+                  />
+                ) : receiptPreview ? (
+                  <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-700 flex items-center space-x-2">
+                    <FileText className="w-4 h-4 text-slate-600" />
+                    <span>PDF Receipt attached ({receiptPreview.mimeType}). Click Download Receipt to view.</span>
+                  </div>
+                ) : null}
+              </div>
+            ) : (
+              <p className="text-xs text-slate-500 italic">
+                No payment receipt uploaded yet.
+              </p>
+            )}
           </div>
 
-          {/* Custom Questionnaire Answers (Google Form Fields) */}
+          {/* Historical Form Responses */}
           {booking.customAnswers && booking.customAnswers.length > 0 && (
             <div className="bg-slate-50/80 p-5 rounded-2xl border border-slate-100 space-y-3">
-              <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center space-x-1.5">
-                <CheckCircle2 className="w-3.5 h-3.5 text-slate-900" />
-                <span>Custom Questionnaire Responses ({booking.customAnswers.length})</span>
-              </h4>
+              <div className="flex items-center justify-between">
+                <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center space-x-1.5">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-slate-900" />
+                  <span>Registration Form Responses ({booking.customAnswers.length})</span>
+                </h4>
+                {booking.formVersionNumber && (
+                  <span className="text-[11px] text-slate-500 font-mono">
+                    Preserved Form v{booking.formVersionNumber}
+                  </span>
+                )}
+              </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                 {booking.customAnswers.map((ans, idx) => (
@@ -245,20 +416,52 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
                     <span className="text-[11px] font-semibold text-slate-500 block">
                       {ans.label}
                     </span>
-                    <span className="font-medium text-slate-900 text-xs sm:text-sm block">
-                      {typeof ans.value === 'boolean' ? (
-                        ans.value ? (
-                          <span className="inline-flex items-center text-emerald-700 font-semibold space-x-1">
-                            <span>✓ Yes / Agreed</span>
-                          </span>
-                        ) : (
-                          <span className="text-slate-400">No</span>
-                        )
-                      ) : ans.value ? (
-                        String(ans.value)
-                      ) : (
-                        <span className="text-slate-400 italic">Not provided</span>
-                      )}
+                    {ans.fileUrl ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleDownloadProtectedFile(
+                            ans.fileUrl!,
+                            ans.fileName || `upload-${idx + 1}`
+                          )
+                        }
+                        className="inline-flex items-center space-x-1.5 text-xs font-semibold text-indigo-700 hover:underline mt-1"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>{ans.fileName || 'Download Uploaded File'}</span>
+                      </button>
+                    ) : Array.isArray(ans.value) ? (
+                      <span className="font-medium text-slate-900 text-xs sm:text-sm block">
+                        {ans.value.length > 0 ? ans.value.join(', ') : 'None selected'}
+                      </span>
+                    ) : typeof ans.value === 'boolean' ? (
+                      <span className={ans.value ? 'text-emerald-700 font-semibold' : 'text-slate-400'}>
+                        {ans.value ? '✓ Yes / Agreed' : 'No'}
+                      </span>
+                    ) : (
+                      <span className="font-medium text-slate-900 text-xs sm:text-sm block">
+                        {ans.value || <span className="text-slate-400 italic">Not provided</span>}
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Policy Acknowledgements */}
+          {booking.policyAcknowledgements && booking.policyAcknowledgements.length > 0 && (
+            <div className="bg-slate-50/80 p-5 rounded-2xl border border-slate-100 space-y-2.5">
+              <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center space-x-1.5">
+                <ShieldCheck className="w-3.5 h-3.5 text-slate-700" />
+                <span>Policy Acknowledgements</span>
+              </h4>
+              <div className="space-y-1.5 text-xs">
+                {booking.policyAcknowledgements.map((ack, idx) => (
+                  <div key={idx} className="flex items-center justify-between bg-white px-3.5 py-2 rounded-xl border border-slate-200/70">
+                    <span className="font-medium text-slate-800">{ack.title}</span>
+                    <span className={ack.accepted ? 'text-emerald-700 font-semibold' : 'text-rose-600 font-semibold'}>
+                      {ack.accepted ? '✓ Accepted' : 'Not Accepted'}
                     </span>
                   </div>
                 ))}
@@ -267,119 +470,217 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
           )}
 
           {/* Special Requests */}
-          <div className="bg-slate-50/80 p-5 rounded-2xl border border-slate-100 space-y-2">
-            <h4 className="text-xs font-bold text-slate-500 uppercase tracking-wider flex items-center space-x-1.5">
-              <FileText className="w-3.5 h-3.5 text-slate-700" />
-              <span>Special Dietary / Gear Requests</span>
+          {booking.specialRequests && (
+            <div className="bg-slate-50/80 p-4 rounded-2xl border border-slate-100 space-y-1">
+              <h4 className="text-xs font-bold text-slate-500 uppercase tracking-wider">Special Requests</h4>
+              <p className="text-xs sm:text-sm text-slate-700">{booking.specialRequests}</p>
+            </div>
+          )}
+
+          {/* Internal Admin Notes */}
+          <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs space-y-3">
+            <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center space-x-1.5">
+              <MessageSquarePlus className="w-3.5 h-3.5 text-slate-700" />
+              <span>Internal Admin Notes ({booking.internalNotes?.length ?? 0})</span>
             </h4>
 
-            <p className="text-xs sm:text-sm text-slate-700 leading-relaxed">
-              {booking.specialRequests ? booking.specialRequests : 'No special requests submitted by customer.'}
-            </p>
+            <form onSubmit={handleAddNote} className="flex items-center space-x-2">
+              <input
+                type="text"
+                value={internalNoteInput}
+                onChange={(e) => setInternalNoteInput(e.target.value)}
+                placeholder="Add internal note (not visible to traveler)..."
+                className="flex-1 px-3 py-2 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900/30"
+              />
+              <button
+                type="submit"
+                disabled={isUpdating || !internalNoteInput.trim()}
+                className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold disabled:opacity-50"
+              >
+                Add Note
+              </button>
+            </form>
+
+            {booking.internalNotes && booking.internalNotes.length > 0 && (
+              <div className="space-y-2 pt-1">
+                {booking.internalNotes.map((n) => (
+                  <div key={n.id} className="p-3 rounded-xl bg-slate-50 border border-slate-200/60 text-xs">
+                    <div className="flex items-center justify-between text-[11px] text-slate-500 mb-1">
+                      <span className="font-semibold text-slate-800">{n.author}</span>
+                      <span>{new Date(n.createdAt).toLocaleString()}</span>
+                    </div>
+                    <p className="text-slate-700">{n.content}</p>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
-          {/* Audit Trail History */}
+          {/* Email Delivery History */}
+          <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs space-y-3">
+            <div className="flex items-center justify-between">
+              <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center space-x-1.5">
+                <Send className="w-3.5 h-3.5 text-slate-700" />
+                <span>Automated Email History</span>
+              </h4>
+              <button
+                type="button"
+                disabled={isUpdating}
+                onClick={() => void handleResendEmail()}
+                className="text-xs font-semibold text-indigo-700 hover:underline disabled:opacity-50"
+              >
+                Resend / Retry Email
+              </button>
+            </div>
+
+            {!booking.emailLogs || booking.emailLogs.length === 0 ? (
+              <p className="text-xs text-slate-400 italic">No email logs recorded yet.</p>
+            ) : (
+              <div className="space-y-2 text-xs">
+                {booking.emailLogs.map((log) => (
+                  <div key={log.id} className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200/60">
+                    <div>
+                      <span className="font-semibold text-slate-900">{log.subject}</span>
+                      <div className="text-[11px] text-slate-500">
+                        {log.template} · via {log.provider} ({log.attempts} attempt{log.attempts > 1 ? 's' : ''})
+                        {log.attachmentName ? ` · Attachment: ${log.attachmentName}` : ''}
+                      </div>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                        log.status === 'failed'
+                          ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                          : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                      }`}
+                    >
+                      {log.status}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Status Audit Trail */}
           <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs space-y-3">
             <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center space-x-1.5">
               <History className="w-3.5 h-3.5 text-slate-700" />
-              <span>Booking Status Audit Trail</span>
+              <span>Booking Status History</span>
             </h4>
-
-            <div className="space-y-3">
-              {booking.auditTrail.map((log, index) => {
-                const logDate = new Date(log.timestamp).toLocaleDateString('en-US', {
-                  month: 'short',
-                  day: 'numeric',
-                  year: 'numeric',
-                  hour: '2-digit',
-                  minute: '2-digit'
-                });
-
-                return (
-                  <div key={index} className="flex items-start space-x-3 text-xs">
-                    <div className="w-2 h-2 rounded-full bg-slate-900 mt-1.5 flex-shrink-0" />
-                    <div className="flex-1">
-                      <div className="flex items-center justify-between">
-                        <span className="font-bold text-slate-900">{log.action}</span>
-                        <span className="text-[11px] text-slate-400">{logDate}</span>
-                      </div>
-                      <p className="text-slate-600 mt-0.5">
-                        by <strong className="text-slate-800">{log.actor}</strong>
-                        {log.note ? ` — "${log.note}"` : ''}
-                      </p>
+            <div className="space-y-2.5">
+              {booking.auditTrail.map((log, index) => (
+                <div key={index} className="flex items-start space-x-3 text-xs">
+                  <div className="w-2 h-2 rounded-full bg-slate-900 mt-1.5 flex-shrink-0" />
+                  <div className="flex-1">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-slate-900">{log.action}</span>
+                      <span className="text-[11px] text-slate-400">
+                        {new Date(log.timestamp).toLocaleString()}
+                      </span>
                     </div>
+                    <p className="text-slate-600 mt-0.5">
+                      by <strong className="text-slate-800">{log.actor}</strong>
+                      {log.note ? ` — "${log.note}"` : ''}
+                    </p>
                   </div>
-                );
-              })}
+                </div>
+              ))}
             </div>
           </div>
 
-          {/* Action Note Input */}
-          <div className="bg-slate-50 p-4 rounded-xl border border-slate-200/60 space-y-2">
-            <label className="block text-xs font-semibold text-slate-700">
-              Optional Action Note (recorded to audit trail):
-            </label>
-            <input
-              type="text"
-              value={statusNote}
-              onChange={(e) => setStatusNote(e.target.value)}
-              placeholder="e.g. Deposit verified via bank statement; seats assigned..."
-              className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900/30 bg-white"
-            />
-          </div>
+          {/* Reject Reason Box */}
+          {showRejectBox && (
+            <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 space-y-3">
+              <label className="block text-xs font-bold text-rose-900">
+                Rejection Reason (Required — sent to traveler via email):
+              </label>
+              <textarea
+                rows={2}
+                value={rejectReason}
+                onChange={(e) => setRejectReason(e.target.value)}
+                placeholder="e.g. Payment receipt could not be verified / invalid transaction ID..."
+                className="w-full px-3 py-2 rounded-lg border border-rose-200 bg-white text-xs focus:outline-none"
+              />
+              <div className="flex items-center justify-end space-x-2">
+                <button
+                  type="button"
+                  onClick={() => setShowRejectBox(false)}
+                  className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={isUpdating}
+                  onClick={() => void handleReject()}
+                  className="px-4 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold disabled:opacity-50"
+                >
+                  {isUpdating ? 'Rejecting...' : 'Confirm Rejection'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Optional Approval Note */}
+          {booking.bookingStatus === 'Pending' && !showRejectBox && (
+            <div className="bg-slate-50 p-4 rounded-xl border border-slate-200/60 space-y-2">
+              <label className="block text-xs font-semibold text-slate-700">
+                Optional Approval Note (recorded to status history):
+              </label>
+              <input
+                type="text"
+                value={statusNote}
+                onChange={(e) => setStatusNote(e.target.value)}
+                placeholder="e.g. IBFT verified in bank statement..."
+                className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs focus:outline-none bg-white"
+              />
+            </div>
+          )}
         </div>
 
-        {/* Modal Footer Controls */}
-        <div className="p-5 border-t border-slate-100 bg-slate-50 rounded-b-3xl flex flex-wrap items-center justify-between gap-3">
+        {/* Footer Controls */}
+        <div className="p-5 border-t border-slate-100 bg-slate-50 rounded-b-2xl flex flex-wrap items-center justify-between gap-3">
           <button
             onClick={onClose}
-            className="px-4 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition-colors"
+            className="px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100 transition-colors"
           >
-            Close Details
+            Close
           </button>
 
-          <div className="flex items-center space-x-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {booking.bookingStatus === 'Confirmed' && (
+              <button
+                type="button"
+                onClick={() => void api.downloadBoardingPassPdf(booking.id, booking.bookingReference)}
+                className="inline-flex items-center space-x-1.5 bg-[#0F162A] hover:bg-[#1E293B] text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-xs"
+              >
+                <Ticket className="w-4 h-4" />
+                <span>Download Boarding Pass PDF</span>
+              </button>
+            )}
+
             {booking.bookingStatus === 'Pending' && (
               <>
                 <button
+                  type="button"
                   disabled={isUpdating}
-                  onClick={() => handleUpdateStatus('Confirmed')}
-                  className="inline-flex items-center space-x-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-xs transition-all active:scale-95 disabled:opacity-60"
+                  onClick={() => void handleApprove()}
+                  className="inline-flex items-center space-x-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-xs disabled:opacity-60"
                 >
                   <CheckCircle2 className="w-4 h-4" />
-                  <span>{isUpdating ? 'Updating...' : 'Confirm Reservation'}</span>
+                  <span>{isUpdating ? 'Approving...' : 'Approve & Send Boarding Pass'}</span>
                 </button>
 
                 <button
+                  type="button"
                   disabled={isUpdating}
-                  onClick={() => handleUpdateStatus('Cancelled')}
-                  className="inline-flex items-center space-x-1.5 bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 text-xs font-semibold px-4 py-2.5 rounded-xl transition-colors disabled:opacity-60"
+                  onClick={() => setShowRejectBox(true)}
+                  className="inline-flex items-center space-x-1.5 bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 text-xs font-semibold px-4 py-2.5 rounded-xl disabled:opacity-60"
                 >
                   <XCircle className="w-4 h-4" />
-                  <span>Cancel Reservation</span>
+                  <span>Reject Booking</span>
                 </button>
               </>
-            )}
-
-            {booking.bookingStatus === 'Confirmed' && (
-              <button
-                disabled={isUpdating}
-                onClick={() => handleUpdateStatus('Cancelled')}
-                className="inline-flex items-center space-x-1.5 bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 text-xs font-semibold px-4 py-2.5 rounded-xl transition-colors disabled:opacity-60"
-              >
-                <XCircle className="w-4 h-4" />
-                <span>{isUpdating ? 'Updating...' : 'Cancel Reservation'}</span>
-              </button>
-            )}
-
-            {booking.bookingStatus === 'Cancelled' && (
-              <button
-                disabled={isUpdating}
-                onClick={() => handleUpdateStatus('Pending')}
-                className="inline-flex items-center space-x-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold px-4 py-2.5 rounded-xl transition-all disabled:opacity-60"
-              >
-                <span>{isUpdating ? 'Updating...' : 'Re-open as Pending'}</span>
-              </button>
             )}
           </div>
         </div>

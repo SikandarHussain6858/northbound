@@ -3,8 +3,18 @@ import crypto from 'node:crypto';
 import type { AppDatabase, DbExecutor } from '../db.js';
 import { syncBookingToSheets } from '../services/sheetsSync.js';
 import { sendBookingEmail } from '../services/emailService.js';
-import type { BookingStatus, CustomAnswer } from '../../src/types/booking.js';
+import { getOrCreateBoardingPassPdf } from '../services/boardingPassService.js';
+import type {
+  Booking,
+  BookingFormSnapshot,
+  BookingStatus,
+  BookingUploadedFile,
+  CustomAnswer,
+  PolicyAcknowledgement
+} from '../../src/types/booking.js';
+import type { TripCustomField } from '../../src/types/trip.js';
 import {
+  getLatestPublishedFormVersion,
   getLiveTripById,
   mapBookingRow,
   type BookingRow
@@ -15,7 +25,15 @@ import {
 } from '../middleware/auth.js';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const VALID_STATUSES: BookingStatus[] = ['Pending', 'Confirmed', 'Cancelled'];
+const VALID_STATUSES: BookingStatus[] = ['Pending', 'Confirmed', 'Rejected', 'Cancelled'];
+
+const ALLOWED_UPLOAD_MIMES: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/jpg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'application/pdf': 'pdf'
+};
 
 class HttpError extends Error {
   status: number;
@@ -36,6 +54,65 @@ async function generateBookingReference(db: DbExecutor): Promise<string> {
   return `NB-${year}-${Date.now().toString().slice(-5)}`;
 }
 
+function parseFileUploadPayload(
+  raw: unknown,
+  label: string
+): { fileName: string; mimeType: string; buffer: Buffer } | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const fileName = typeof obj.fileName === 'string' && obj.fileName.trim() ? obj.fileName.trim() : 'upload';
+  const mimeType = typeof obj.mimeType === 'string' ? obj.mimeType.trim().toLowerCase() : '';
+  const fileBase64 = typeof obj.fileBase64 === 'string' ? obj.fileBase64.trim() : '';
+
+  if (!fileBase64 && !mimeType) return null;
+
+  const ext = ALLOWED_UPLOAD_MIMES[mimeType];
+  if (!ext) {
+    throw new HttpError(400, `Invalid file type for "${label}". Allowed: JPG, PNG, WEBP, or PDF.`);
+  }
+  if (!fileBase64) {
+    throw new HttpError(400, `File content is missing for "${label}".`);
+  }
+
+  const cleanBase64 = fileBase64.includes(',') ? fileBase64.split(',')[1] : fileBase64;
+  const buffer = Buffer.from(cleanBase64, 'base64');
+  if (buffer.length === 0 || buffer.length > 5 * 1024 * 1024) {
+    throw new HttpError(400, `File for "${label}" must be between 1 byte and 5 MB.`);
+  }
+
+  const safeName = fileName.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 120) || `file.${ext}`;
+  return {
+    fileName: safeName,
+    mimeType: mimeType === 'image/jpg' ? 'image/jpeg' : mimeType,
+    buffer
+  };
+}
+
+function isFieldMultiChoice(type: TripCustomField['type']): boolean {
+  return type === 'checkboxes';
+}
+
+function isFieldSingleChoice(type: TripCustomField['type']): boolean {
+  return type === 'multiple_choice' || type === 'dropdown' || type === 'select';
+}
+
+function verifyTrackContact(row: BookingRow, contact: string): boolean {
+  const emailMatch = row.email.trim().toLowerCase() === contact.toLowerCase();
+  const normalizePhoneDigits = (raw: string): string => {
+    const digits = raw.replace(/\D/g, '');
+    if (digits.startsWith('0') && digits.length >= 10) return `92${digits.slice(1)}`;
+    return digits;
+  };
+  const rowDigits = normalizePhoneDigits(row.phone_number);
+  const contactDigits = normalizePhoneDigits(contact);
+  const phoneMatch =
+    contactDigits.length >= 7 &&
+    (rowDigits === contactDigits ||
+      rowDigits.endsWith(contactDigits) ||
+      contactDigits.endsWith(rowDigits));
+  return emailMatch || phoneMatch;
+}
+
 export function createPublicBookingsRouter(db: AppDatabase): Router {
   const router = Router();
 
@@ -47,12 +124,22 @@ export function createPublicBookingsRouter(db: AppDatabase): Router {
       const phoneNumber =
         typeof req.body?.phoneNumber === 'string' ? req.body.phoneNumber.trim() : '';
       const email = typeof req.body?.email === 'string' ? req.body.email.trim() : '';
-      const numberOfParticipants = Number(req.body?.numberOfParticipants);
+      const numberOfParticipants = Number(req.body?.numberOfParticipants ?? 1);
       const specialRequests =
         typeof req.body?.specialRequests === 'string' ? req.body.specialRequests.trim() : '';
+      const idempotencyKey =
+        typeof req.body?.idempotencyKey === 'string' && req.body.idempotencyKey.trim()
+          ? req.body.idempotencyKey.trim().slice(0, 120)
+          : '';
       const rawCustomAnswers = Array.isArray(req.body?.customAnswers)
-        ? (req.body.customAnswers as CustomAnswer[])
+        ? (req.body.customAnswers as Array<Record<string, unknown>>)
         : [];
+      const rawPolicyAcks = Array.isArray(req.body?.policyAcknowledgements)
+        ? (req.body.policyAcknowledgements as Array<Record<string, unknown>>)
+        : [];
+      const rawPaymentReceipt = req.body?.paymentReceipt;
+      const paymentReference =
+        typeof req.body?.paymentReference === 'string' ? req.body.paymentReference.trim() : '';
 
       if (!tripId) {
         throw new HttpError(400, 'Please select an expedition before submitting.');
@@ -66,14 +153,38 @@ export function createPublicBookingsRouter(db: AppDatabase): Router {
       if (!EMAIL_RE.test(email)) {
         throw new HttpError(400, 'Please enter a valid email address.');
       }
-      if (!Number.isInteger(numberOfParticipants) || numberOfParticipants < 1 || numberOfParticipants > 12) {
-        throw new HttpError(400, 'Number of guests must be an integer between 1 and 12.');
+      if (!Number.isInteger(numberOfParticipants) || numberOfParticipants < 1 || numberOfParticipants > 50) {
+        throw new HttpError(400, 'Number of participants must be an integer between 1 and 50.');
       }
 
-      const answerMap = new Map<string, string | number | boolean>();
+      // Idempotency check to prevent duplicate submissions
+      if (idempotencyKey) {
+        const existingByKey = await db.get<BookingRow>(
+          'SELECT * FROM bookings WHERE idempotency_key = ?',
+          idempotencyKey
+        );
+        if (existingByKey) {
+          const existingBooking = await mapBookingRow(db, existingByKey);
+          res.status(200).json({
+            booking: existingBooking,
+            tripSpotsLeft: 999999,
+            deduplicated: true
+          });
+          return;
+        }
+      }
+
+      const answerMap = new Map<string, Record<string, unknown>>();
       for (const ans of rawCustomAnswers) {
         if (ans && typeof ans.fieldId === 'string') {
-          answerMap.set(ans.fieldId, ans.value);
+          answerMap.set(ans.fieldId, ans);
+        }
+      }
+
+      const policyAckMap = new Map<string, boolean>();
+      for (const ack of rawPolicyAcks) {
+        if (ack && typeof ack.policyId === 'string') {
+          policyAckMap.set(ack.policyId, Boolean(ack.accepted));
         }
       }
 
@@ -83,38 +194,176 @@ export function createPublicBookingsRouter(db: AppDatabase): Router {
           throw new HttpError(404, 'Selected expedition was not found or is no longer open.');
         }
 
-        const formattedAnswers: CustomAnswer[] = [];
-        for (const field of trip.customFields || []) {
-          const val = answerMap.get(field.id);
-          if (field.required) {
-            if (field.type === 'checkbox') {
-              if (!val) {
-                throw new HttpError(400, `Please check and agree to: "${field.label}"`);
-              }
-            } else if (val === undefined || val === null || String(val).trim() === '') {
-              throw new HttpError(400, `Please answer the required question: "${field.label}"`);
-            }
-          }
-          formattedAnswers.push({
-            fieldId: field.id,
-            label: field.label,
-            value: val !== undefined ? val : field.type === 'checkbox' ? false : 'Not answered'
-          });
-        }
-
-        if (trip.spotsLeft <= 0) {
-          throw new HttpError(409, 'This expedition is sold out.');
-        }
-        if (numberOfParticipants > trip.spotsLeft) {
-          throw new HttpError(
-            409,
-            `Only ${trip.spotsLeft} seat(s) left for ${trip.title}. Please adjust your guest count.`
-          );
-        }
+        const publishedVersion = await getLatestPublishedFormVersion(tx, tripId);
+        const activeFields = publishedVersion?.fields ?? trip.customFields ?? [];
+        const activePolicies = publishedVersion?.policies ?? trip.policies ?? [];
+        const receiptUploadEnabled =
+          publishedVersion?.receiptUploadEnabled ?? trip.receiptUploadEnabled ?? true;
+        const receiptUploadRequired =
+          publishedVersion?.receiptUploadRequired ?? trip.receiptUploadRequired ?? false;
+        const paymentInstructions =
+          publishedVersion?.paymentInstructions ?? trip.paymentInstructions;
+        const formVersionId = publishedVersion?.id ?? trip.activeFormVersionId ?? null;
+        const formVersionNumber = publishedVersion?.versionNumber ?? trip.activeFormVersionNumber ?? 1;
 
         const now = new Date().toISOString();
         const bookingId = `bkg-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
         const bookingReference = await generateBookingReference(tx);
+
+        // Validate & process custom form fields
+        const formattedAnswers: CustomAnswer[] = [];
+        const uploadedFiles: BookingUploadedFile[] = [];
+
+        for (const field of activeFields) {
+          const rawAns = answerMap.get(field.id);
+          const val = rawAns?.value;
+
+          if (field.type === 'file_upload') {
+            const parsedFile = parseFileUploadPayload(rawAns?.file ?? val, field.label);
+            if (field.required && !parsedFile) {
+              throw new HttpError(400, `Please upload the required file: "${field.label}"`);
+            }
+            if (parsedFile) {
+              const fileId = `up_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+              await tx.run(
+                `
+                INSERT INTO media_files (id, bucket, filename, mime_type, data, size_bytes, created_at)
+                VALUES (?, 'form_uploads', ?, ?, ?, ?, ?)
+              `,
+                fileId,
+                parsedFile.fileName,
+                parsedFile.mimeType,
+                parsedFile.buffer,
+                parsedFile.buffer.length,
+                now
+              );
+              const fileUrl = `/api/admin/uploads/files/${fileId}`;
+              uploadedFiles.push({
+                fieldId: field.id,
+                label: field.label,
+                fileId,
+                fileName: parsedFile.fileName,
+                mimeType: parsedFile.mimeType,
+                sizeBytes: parsedFile.buffer.length,
+                url: fileUrl
+              });
+              formattedAnswers.push({
+                fieldId: field.id,
+                label: field.label,
+                fieldType: field.type,
+                value: parsedFile.fileName,
+                fileId,
+                fileName: parsedFile.fileName,
+                fileUrl,
+                mimeType: parsedFile.mimeType
+              });
+            } else {
+              formattedAnswers.push({
+                fieldId: field.id,
+                label: field.label,
+                fieldType: field.type,
+                value: 'No file uploaded'
+              });
+            }
+            continue;
+          }
+
+          if (isFieldMultiChoice(field.type)) {
+            const arr = Array.isArray(val) ? val.map((v) => String(v).trim()).filter(Boolean) : [];
+            if (field.required && arr.length === 0) {
+              throw new HttpError(400, `Please select at least one option for: "${field.label}"`);
+            }
+            formattedAnswers.push({
+              fieldId: field.id,
+              label: field.label,
+              fieldType: field.type,
+              value: arr
+            });
+            continue;
+          }
+
+          if (field.type === 'checkbox') {
+            const checked = Boolean(val);
+            if (field.required && !checked) {
+              throw new HttpError(400, `Please check and agree to: "${field.label}"`);
+            }
+            formattedAnswers.push({
+              fieldId: field.id,
+              label: field.label,
+              fieldType: field.type,
+              value: checked
+            });
+            continue;
+          }
+
+          const strVal = val !== undefined && val !== null ? String(val).trim() : '';
+          if (field.required && strVal === '') {
+            throw new HttpError(400, `Please answer the required question: "${field.label}"`);
+          }
+          if (
+            isFieldSingleChoice(field.type) &&
+            strVal !== '' &&
+            field.options &&
+            field.options.length > 0 &&
+            !field.options.includes(strVal)
+          ) {
+            throw new HttpError(400, `Invalid selection for "${field.label}".`);
+          }
+
+          formattedAnswers.push({
+            fieldId: field.id,
+            label: field.label,
+            fieldType: field.type,
+            value: strVal !== '' ? (field.type === 'number' ? Number(strVal) : strVal) : 'Not answered'
+          });
+        }
+
+        // Validate compulsory policy acknowledgements
+        const policyAcknowledgements: PolicyAcknowledgement[] = [];
+        for (const policy of activePolicies) {
+          const accepted = policyAckMap.get(policy.id) ?? false;
+          if (policy.required && !accepted) {
+            throw new HttpError(
+              400,
+              `Please acknowledge the required trip policy: "${policy.title}"`
+            );
+          }
+          policyAcknowledgements.push({
+            policyId: policy.id,
+            title: policy.title,
+            accepted,
+            acceptedAt: now
+          });
+        }
+
+        // Validate & store optional/required payment receipt
+        let paymentReceiptUrl: string | null = null;
+        const parsedReceipt = parseFileUploadPayload(rawPaymentReceipt, 'Payment Receipt');
+        if (parsedReceipt && !receiptUploadEnabled) {
+          throw new HttpError(400, 'Payment receipt uploads are disabled for this trip.');
+        }
+        if (receiptUploadEnabled && receiptUploadRequired && !parsedReceipt) {
+          throw new HttpError(400, 'Payment receipt upload is required for this trip.');
+        }
+        if (parsedReceipt) {
+          const safeRef = bookingReference.replace(/[^A-Za-z0-9_-]/g, '');
+          const ext = ALLOWED_UPLOAD_MIMES[parsedReceipt.mimeType] || 'bin';
+          const receiptFilename = `${safeRef}-${Date.now()}.${ext}`;
+          await tx.run(
+            `
+            INSERT INTO media_files (id, bucket, filename, mime_type, data, size_bytes, created_at)
+            VALUES (?, 'receipts', ?, ?, ?, ?, ?)
+          `,
+            receiptFilename,
+            receiptFilename,
+            parsedReceipt.mimeType,
+            parsedReceipt.buffer,
+            parsedReceipt.buffer.length,
+            now
+          );
+          paymentReceiptUrl = `/api/admin/uploads/receipts/${receiptFilename}`;
+        }
+
         const totalBookingAmount = trip.pricePerPerson * numberOfParticipants;
         const formattedAmount = `PKR ${totalBookingAmount.toLocaleString('en-US')}`;
 
@@ -128,7 +377,17 @@ export function createPublicBookingsRouter(db: AppDatabase): Router {
         const payment = {
           status: 'Unpaid',
           amountReceived: 0,
-          notes: 'Awaiting customer deposit verification'
+          notes: paymentReceiptUrl
+            ? 'Payment receipt uploaded; awaiting manual admin verification'
+            : 'Awaiting customer deposit verification'
+        };
+
+        const formSnapshot: BookingFormSnapshot = {
+          versionNumber: formVersionNumber,
+          fields: activeFields,
+          policies: activePolicies,
+          receiptUploadEnabled,
+          paymentInstructions
         };
 
         await tx.run(
@@ -137,8 +396,11 @@ export function createPublicBookingsRouter(db: AppDatabase): Router {
             id, booking_reference, trip_id, trip_title, customer_name, phone_number, email,
             number_of_participants, participants_json, total_booking_amount, formatted_amount,
             booking_date, booking_status, payment_json, special_requests, custom_answers_json,
+            form_version_id, form_version_number, form_snapshot_json,
+            policy_acknowledgements_json, uploaded_files_json,
+            payment_receipt_url, payment_reference, idempotency_key,
             created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?, ?, ?, ?)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `,
           bookingId,
           bookingReference,
@@ -155,6 +417,14 @@ export function createPublicBookingsRouter(db: AppDatabase): Router {
           JSON.stringify(payment),
           specialRequests || null,
           JSON.stringify(formattedAnswers),
+          formVersionId,
+          formVersionNumber,
+          JSON.stringify(formSnapshot),
+          JSON.stringify(policyAcknowledgements),
+          JSON.stringify(uploadedFiles),
+          paymentReceiptUrl,
+          paymentReference || null,
+          idempotencyKey || null,
           now,
           now
         );
@@ -168,8 +438,22 @@ export function createPublicBookingsRouter(db: AppDatabase): Router {
           now,
           'Reservation Placed Online',
           'Customer',
-          `Public website booking created for ${numberOfParticipants} seat(s)`
+          `Registration submitted via Form v${formVersionNumber} for ${numberOfParticipants} participant(s)`
         );
+
+        if (paymentReceiptUrl) {
+          await tx.run(
+            `
+            INSERT INTO booking_audit_logs (booking_id, timestamp, action, actor, note)
+            VALUES (?, ?, ?, ?, ?)
+          `,
+            bookingId,
+            now,
+            'Payment Proof Uploaded',
+            customerName,
+            paymentReference ? `Transaction ID: ${paymentReference}` : 'Receipt uploaded during registration (Pending verification)'
+          );
+        }
 
         // Auto-upsert permanent customer record
         const normalizedEmail = email.trim().toLowerCase();
@@ -216,8 +500,6 @@ export function createPublicBookingsRouter(db: AppDatabase): Router {
       });
 
       const createdRow = await db.get<BookingRow>('SELECT * FROM bookings WHERE id = ?', bookingId);
-      const updatedTrip = await getLiveTripById(db, trip.id);
-
       const booking = await mapBookingRow(db, createdRow!);
       syncBookingToSheets('booking_created', booking);
       try {
@@ -228,7 +510,7 @@ export function createPublicBookingsRouter(db: AppDatabase): Router {
 
       res.status(201).json({
         booking,
-        tripSpotsLeft: updatedTrip?.spotsLeft ?? Math.max(0, trip.spotsLeft - numberOfParticipants)
+        tripSpotsLeft: 999999
       });
     } catch (err) {
       if (err instanceof HttpError) {
@@ -255,20 +537,18 @@ export function createPublicBookingsRouter(db: AppDatabase): Router {
         return;
       }
 
+      const trip = await getLiveTripById(db, row.trip_id);
+      if (trip && trip.receiptUploadEnabled === false) {
+        res.status(400).json({ error: 'Payment receipt uploads are disabled for this trip.' });
+        return;
+      }
+
       const body = req.body ?? {};
       const paymentReference = typeof body.paymentReference === 'string' ? body.paymentReference.trim() : '';
       const mimeType = typeof body.mimeType === 'string' ? body.mimeType.trim().toLowerCase() : '';
       const fileBase64 = typeof body.fileBase64 === 'string' ? body.fileBase64.trim() : '';
 
-      const allowedMimes: Record<string, string> = {
-        'image/jpeg': 'jpg',
-        'image/jpg': 'jpg',
-        'image/png': 'png',
-        'image/webp': 'webp',
-        'application/pdf': 'pdf'
-      };
-
-      const ext = allowedMimes[mimeType];
+      const ext = ALLOWED_UPLOAD_MIMES[mimeType];
       if (!ext) {
         res.status(400).json({ error: 'Invalid receipt file type. Allowed: JPG, PNG, WEBP, or PDF.' });
         return;
@@ -281,8 +561,8 @@ export function createPublicBookingsRouter(db: AppDatabase): Router {
 
       const cleanBase64 = fileBase64.includes(',') ? fileBase64.split(',')[1] : fileBase64;
       const buffer = Buffer.from(cleanBase64, 'base64');
-      if (buffer.length === 0 || buffer.length > 3 * 1024 * 1024) {
-        res.status(400).json({ error: 'Receipt file must be between 1 byte and 3 MB.' });
+      if (buffer.length === 0 || buffer.length > 5 * 1024 * 1024) {
+        res.status(400).json({ error: 'Receipt file must be between 1 byte and 5 MB.' });
         return;
       }
 
@@ -306,9 +586,10 @@ export function createPublicBookingsRouter(db: AppDatabase): Router {
       const receiptUrl = `/api/admin/uploads/receipts/${filename}`;
 
       await db.run(
-        'UPDATE bookings SET payment_receipt_url = ?, payment_reference = ? WHERE id = ?',
+        'UPDATE bookings SET payment_receipt_url = ?, payment_reference = ?, updated_at = ? WHERE id = ?',
         receiptUrl,
         paymentReference || row.payment_reference || null,
+        now,
         row.id
       );
 
@@ -348,26 +629,7 @@ export function createPublicBookingsRouter(db: AppDatabase): Router {
         bookingReference
       );
 
-      if (!row) {
-        res.status(404).json({ error: 'No booking found matching that reference and email/phone.' });
-        return;
-      }
-
-      const emailMatch = row.email.trim().toLowerCase() === contact.toLowerCase();
-      const normalizePhoneDigits = (raw: string): string => {
-        const digits = raw.replace(/\D/g, '');
-        if (digits.startsWith('0') && digits.length >= 10) return `92${digits.slice(1)}`;
-        return digits;
-      };
-      const rowDigits = normalizePhoneDigits(row.phone_number);
-      const contactDigits = normalizePhoneDigits(contact);
-      const phoneMatch =
-        contactDigits.length >= 7 &&
-        (rowDigits === contactDigits ||
-          rowDigits.endsWith(contactDigits) ||
-          contactDigits.endsWith(rowDigits));
-
-      if (!emailMatch && !phoneMatch) {
+      if (!row || !verifyTrackContact(row, contact)) {
         res.status(404).json({ error: 'No booking found matching that reference and email/phone.' });
         return;
       }
@@ -388,6 +650,8 @@ export function createPublicBookingsRouter(db: AppDatabase): Router {
           formattedAmount: booking.formattedAmount,
           bookingDate: booking.bookingDate,
           bookingStatus: booking.bookingStatus,
+          rejectionReason: booking.rejectionReason,
+          boardingPassAvailable: booking.bookingStatus === 'Confirmed',
           payment: booking.payment,
           specialRequests: booking.specialRequests,
           customAnswers: booking.customAnswers
@@ -414,7 +678,173 @@ export function createPublicBookingsRouter(db: AppDatabase): Router {
     }
   });
 
+  router.post('/track/boarding-pass', async (req, res, next) => {
+    try {
+      const body = req.body ?? {};
+      const bookingReference =
+        typeof body.bookingReference === 'string' ? body.bookingReference.trim().toUpperCase() : '';
+      const contact = typeof body.contact === 'string' ? body.contact.trim() : '';
+
+      if (!bookingReference || !contact) {
+        res.status(400).json({ error: 'Booking reference and email or phone number are required.' });
+        return;
+      }
+
+      const row = await db.get<BookingRow>(
+        'SELECT * FROM bookings WHERE UPPER(booking_reference) = ?',
+        bookingReference
+      );
+
+      if (!row || !verifyTrackContact(row, contact)) {
+        res.status(404).json({ error: 'No booking found matching that reference and email/phone.' });
+        return;
+      }
+
+      if (row.booking_status !== 'Confirmed') {
+        res.status(403).json({
+          error: 'Boarding pass is only available after your booking has been Confirmed.'
+        });
+        return;
+      }
+
+      const booking = await mapBookingRow(db, row);
+      const trip = await getLiveTripById(db, booking.tripId);
+      const { filename, buffer } = await getOrCreateBoardingPassPdf(db, booking, trip);
+
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.send(buffer);
+    } catch (err) {
+      next(err);
+    }
+  });
+
   return router;
+}
+
+async function approveBookingCore(
+  db: AppDatabase,
+  bookingId: string,
+  actor: string,
+  note?: string
+): Promise<{ booking: Booking; alreadyConfirmed: boolean }> {
+  const txResult = await db.transaction(async (tx) => {
+    const existing = await tx.get<BookingRow>('SELECT * FROM bookings WHERE id = ?', bookingId);
+    if (!existing) {
+      throw new HttpError(404, 'Booking not found.');
+    }
+
+    if (existing.booking_status === 'Confirmed') {
+      return { alreadyConfirmed: true as const, existing };
+    }
+
+    const now = new Date().toISOString();
+    const payment = {
+      status: 'Paid',
+      method: 'Bank Transfer',
+      amountReceived: existing.total_booking_amount,
+      paymentDate: now,
+      notes: existing.payment_reference
+        ? `Verified ref: ${existing.payment_reference}`
+        : note || 'Approved & verified by admin'
+    };
+
+    await tx.run(
+      `
+      UPDATE bookings
+      SET booking_status = 'Confirmed',
+          payment_json = ?,
+          payment_verified_at = ?,
+          payment_verified_by = ?,
+          rejection_reason = NULL,
+          updated_at = ?
+      WHERE id = ?
+    `,
+      JSON.stringify(payment),
+      now,
+      actor,
+      now,
+      existing.id
+    );
+
+    const recordedRow = await tx.get<{ total: number }>(
+      'SELECT COALESCE(SUM(amount), 0) AS total FROM payment_transactions WHERE booking_id = ?',
+      existing.id
+    );
+    const remainingToRecord = existing.total_booking_amount - Number(recordedRow?.total ?? 0);
+    if (remainingToRecord > 0) {
+      await tx.run(
+        `
+        INSERT INTO payment_transactions (
+          id, booking_id, booking_reference, customer_name, trip_id, trip_title,
+          amount, payment_date, payment_method, reference_number, notes, recorded_by, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `,
+        `tx-${Date.now()}-${crypto.randomUUID().slice(0, 6)}`,
+        existing.id,
+        existing.booking_reference,
+        existing.customer_name,
+        existing.trip_id,
+        existing.trip_title,
+        remainingToRecord,
+        now.split('T')[0],
+        'Bank Transfer',
+        existing.payment_reference ?? null,
+        'Recorded automatically via Booking Approval',
+        actor,
+        now
+      );
+    }
+
+    await tx.run(
+      `
+      INSERT INTO booking_audit_logs (booking_id, timestamp, action, actor, note)
+      VALUES (?, ?, ?, ?, ?)
+    `,
+      existing.id,
+      now,
+      'Booking Approved & Confirmed',
+      actor,
+      note ||
+        (existing.payment_reference
+          ? `Verified transaction ${existing.payment_reference}`
+          : 'Approved and confirmed by admin')
+    );
+
+    return { alreadyConfirmed: false as const, existingId: existing.id };
+  });
+
+  const targetId = txResult.alreadyConfirmed ? txResult.existing.id : txResult.existingId;
+  const updatedRow = await db.get<BookingRow>('SELECT * FROM bookings WHERE id = ?', targetId);
+  let updatedBooking = await mapBookingRow(db, updatedRow!);
+  const trip = await getLiveTripById(db, updatedBooking.tripId);
+
+  // Ensure Boarding Pass PDF is generated and stored for Confirmed booking
+  await getOrCreateBoardingPassPdf(db, updatedBooking, trip);
+
+  // Prevent duplicate confirmation emails
+  if (!updatedBooking.confirmationEmailSentAt) {
+    try {
+      const emailRes = await sendBookingEmail(db, 'booking_confirmed', updatedBooking, trip);
+      if (emailRes.status === 'sent' || emailRes.status === 'logged') {
+        await db.run(
+          'UPDATE bookings SET confirmation_email_sent_at = ? WHERE id = ?',
+          new Date().toISOString(),
+          updatedBooking.id
+        );
+      }
+    } catch {
+      // Non-fatal: approval already committed
+    }
+  }
+
+  const finalRow = await db.get<BookingRow>('SELECT * FROM bookings WHERE id = ?', targetId);
+  updatedBooking = await mapBookingRow(db, finalRow!);
+  if (!txResult.alreadyConfirmed) {
+    syncBookingToSheets('booking_status_updated', updatedBooking);
+  }
+
+  return { booking: updatedBooking, alreadyConfirmed: txResult.alreadyConfirmed };
 }
 
 export function createAdminBookingsRouter(db: AppDatabase): Router {
@@ -458,6 +888,7 @@ export function createAdminBookingsRouter(db: AppDatabase): Router {
         total: number;
         pending: number;
         confirmed: number;
+        rejected: number;
         cancelled: number;
       }>(
         `
@@ -465,6 +896,7 @@ export function createAdminBookingsRouter(db: AppDatabase): Router {
           COUNT(*) AS total,
           COALESCE(SUM(CASE WHEN booking_status = 'Pending' THEN 1 ELSE 0 END), 0) AS pending,
           COALESCE(SUM(CASE WHEN booking_status = 'Confirmed' THEN 1 ELSE 0 END), 0) AS confirmed,
+          COALESCE(SUM(CASE WHEN booking_status = 'Rejected' THEN 1 ELSE 0 END), 0) AS rejected,
           COALESCE(SUM(CASE WHEN booking_status = 'Cancelled' THEN 1 ELSE 0 END), 0) AS cancelled
         FROM bookings
       `
@@ -477,6 +909,7 @@ export function createAdminBookingsRouter(db: AppDatabase): Router {
           total: Number(countsRow?.total ?? 0),
           pending: Number(countsRow?.pending ?? 0),
           confirmed: Number(countsRow?.confirmed ?? 0),
+          rejected: Number(countsRow?.rejected ?? 0),
           cancelled: Number(countsRow?.cancelled ?? 0)
         }
       });
@@ -501,16 +934,204 @@ export function createAdminBookingsRouter(db: AppDatabase): Router {
     }
   });
 
+  router.post('/:id/approve', async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+      const note = typeof req.body?.note === 'string' ? req.body.note.trim() : undefined;
+      const actor = req.adminUser?.name || req.adminUser?.email || 'Admin';
+      const result = await approveBookingCore(db, id, actor, note);
+      res.json(result);
+    } catch (err) {
+      if (err instanceof HttpError) {
+        res.status(err.status).json({ error: err.message });
+        return;
+      }
+      next(err);
+    }
+  });
+
+  router.post('/:id/verify-payment', async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+      const note = typeof req.body?.note === 'string' ? req.body.note.trim() : undefined;
+      const actor = req.adminUser?.email || req.adminUser?.name || 'admin';
+      const result = await approveBookingCore(db, id, actor, note);
+      res.json(result);
+    } catch (err) {
+      if (err instanceof HttpError) {
+        res.status(err.status).json({ error: err.message });
+        return;
+      }
+      next(err);
+    }
+  });
+
+  router.post('/:id/reject', async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+      const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+
+      if (!reason) {
+        res.status(400).json({ error: 'A rejection reason is required.' });
+        return;
+      }
+
+      const existing = await db.get<BookingRow>('SELECT * FROM bookings WHERE id = ?', id);
+      if (!existing) {
+        res.status(404).json({ error: 'Booking not found.' });
+        return;
+      }
+
+      const now = new Date().toISOString();
+      const actor = req.adminUser?.name || req.adminUser?.email || 'Admin';
+
+      await db.transaction(async (tx) => {
+        await tx.run(
+          `
+          UPDATE bookings
+          SET booking_status = 'Rejected',
+              rejection_reason = ?,
+              updated_at = ?
+          WHERE id = ?
+        `,
+          reason,
+          now,
+          existing.id
+        );
+
+        await tx.run(
+          `
+          INSERT INTO booking_audit_logs (booking_id, timestamp, action, actor, note)
+          VALUES (?, ?, ?, ?, ?)
+        `,
+          existing.id,
+          now,
+          'Booking Rejected',
+          actor,
+          reason
+        );
+      });
+
+      const updatedRow = await db.get<BookingRow>('SELECT * FROM bookings WHERE id = ?', existing.id);
+      const updatedBooking = await mapBookingRow(db, updatedRow!);
+      const trip = await getLiveTripById(db, updatedBooking.tripId);
+      syncBookingToSheets('booking_status_updated', updatedBooking);
+
+      try {
+        await sendBookingEmail(db, 'booking_rejected', updatedBooking, trip);
+      } catch {
+        // Non-fatal
+      }
+
+      const refreshed = await db.get<BookingRow>('SELECT * FROM bookings WHERE id = ?', existing.id);
+      res.json({ booking: await mapBookingRow(db, refreshed!) });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/:id/notes', async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+      const content = typeof req.body?.content === 'string' ? req.body.content.trim() : '';
+      if (!content) {
+        res.status(400).json({ error: 'Note content is required.' });
+        return;
+      }
+
+      const existing = await db.get<BookingRow>('SELECT * FROM bookings WHERE id = ?', id);
+      if (!existing) {
+        res.status(404).json({ error: 'Booking not found.' });
+        return;
+      }
+
+      const now = new Date().toISOString();
+      const actor = req.adminUser?.name || req.adminUser?.email || 'Admin';
+
+      const insertRes = await db.run(
+        `
+        INSERT INTO booking_notes (booking_id, author, content, created_at)
+        VALUES (?, ?, ?, ?)
+      `,
+        existing.id,
+        actor,
+        content,
+        now
+      );
+
+      await db.run(
+        `
+        INSERT INTO booking_audit_logs (booking_id, timestamp, action, actor, note)
+        VALUES (?, ?, ?, ?, ?)
+      `,
+        existing.id,
+        now,
+        'Internal Note Added',
+        actor,
+        content
+      );
+
+      const updatedRow = await db.get<BookingRow>('SELECT * FROM bookings WHERE id = ?', existing.id);
+      res.status(201).json({
+        note: {
+          id: Number(insertRes.lastInsertRowid ?? 0),
+          bookingId: existing.id,
+          author: actor,
+          content,
+          createdAt: now
+        },
+        booking: await mapBookingRow(db, updatedRow!)
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/:id/boarding-pass.pdf', async (req, res, next) => {
+    try {
+      const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+      const row = await db.get<BookingRow>('SELECT * FROM bookings WHERE id = ?', id);
+      if (!row) {
+        res.status(404).json({ error: 'Booking not found.' });
+        return;
+      }
+      if (row.booking_status !== 'Confirmed') {
+        res.status(400).json({
+          error: 'Boarding pass PDF is only available for Confirmed bookings.'
+        });
+        return;
+      }
+
+      const booking = await mapBookingRow(db, row);
+      const trip = await getLiveTripById(db, booking.tripId);
+      const { filename, buffer } = await getOrCreateBoardingPassPdf(db, booking, trip);
+
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.send(buffer);
+    } catch (err) {
+      next(err);
+    }
+  });
+
   router.patch('/:id/status', async (req: AuthenticatedRequest, res, next) => {
     try {
       const nextStatus = req.body?.status as BookingStatus;
       const note = typeof req.body?.note === 'string' ? req.body.note.trim() : '';
 
       if (!VALID_STATUSES.includes(nextStatus)) {
-        throw new HttpError(400, 'Status must be Pending, Confirmed, or Cancelled.');
+        throw new HttpError(400, 'Status must be Pending, Confirmed, Rejected, or Cancelled.');
       }
 
       const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+      const actor = req.adminUser?.name || 'Admin';
+
+      if (nextStatus === 'Confirmed') {
+        const result = await approveBookingCore(db, id, actor, note || 'Confirmed by admin');
+        res.json({ booking: result.booking });
+        return;
+      }
+
       const txResult = await db.transaction(async (tx) => {
         const existing = await tx.get<BookingRow>('SELECT * FROM bookings WHERE id = ?', id);
 
@@ -523,23 +1144,15 @@ export function createAdminBookingsRouter(db: AppDatabase): Router {
           return { unchanged: true as const, existing };
         }
 
-        if (previousStatus === 'Cancelled' && nextStatus !== 'Cancelled') {
-          const trip = await getLiveTripById(tx, existing.trip_id);
-          if (!trip) {
-            throw new HttpError(404, 'Associated trip not found.');
-          }
-          if (existing.number_of_participants > trip.spotsLeft) {
-            throw new HttpError(
-              409,
-              `Cannot re-open booking: only ${trip.spotsLeft} seat(s) remain on ${trip.title}.`
-            );
-          }
-        }
-
         const now = new Date().toISOString();
-        await tx.run('UPDATE bookings SET booking_status = ?, updated_at = ? WHERE id = ?', nextStatus, now, existing.id);
+        await tx.run(
+          'UPDATE bookings SET booking_status = ?, rejection_reason = ?, updated_at = ? WHERE id = ?',
+          nextStatus,
+          nextStatus === 'Rejected' ? note || existing.rejection_reason || 'Rejected by admin' : existing.rejection_reason ?? null,
+          now,
+          existing.id
+        );
 
-        const actor = req.adminUser?.name || 'Admin';
         await tx.run(
           `
           INSERT INTO booking_audit_logs (booking_id, timestamp, action, actor, note)
@@ -563,12 +1176,13 @@ export function createAdminBookingsRouter(db: AppDatabase): Router {
       const updated = await db.get<BookingRow>('SELECT * FROM bookings WHERE id = ?', txResult.existingId);
       const updatedBooking = await mapBookingRow(db, updated!);
       syncBookingToSheets('booking_status_updated', updatedBooking);
-      if (nextStatus === 'Confirmed') {
+
+      if (nextStatus === 'Rejected') {
         const trip = await getLiveTripById(db, updatedBooking.tripId);
         try {
-          await sendBookingEmail(db, 'booking_confirmed', updatedBooking, trip);
+          await sendBookingEmail(db, 'booking_rejected', updatedBooking, trip);
         } catch {
-          // Non-fatal: status already committed
+          // Non-fatal
         }
       }
 
@@ -578,97 +1192,6 @@ export function createAdminBookingsRouter(db: AppDatabase): Router {
         res.status(err.status).json({ error: err.message });
         return;
       }
-      next(err);
-    }
-  });
-
-  router.post('/:id/verify-payment', async (req: AuthenticatedRequest, res, next) => {
-    try {
-      const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-      const existing = await db.get<BookingRow>('SELECT * FROM bookings WHERE id = ?', id);
-      if (!existing) {
-        res.status(404).json({ error: 'Booking not found.' });
-        return;
-      }
-
-      const now = new Date().toISOString();
-      const actor = req.adminUser?.email || 'admin';
-      const payment = {
-        status: 'Paid',
-        method: 'Bank Transfer',
-        amountReceived: existing.total_booking_amount,
-        paymentDate: now,
-        notes: existing.payment_reference ? `Verified ref: ${existing.payment_reference}` : 'Verified by admin'
-      };
-
-      await db.run(
-        `
-        UPDATE bookings
-        SET booking_status = 'Confirmed',
-            payment_json = ?,
-            payment_verified_at = ?,
-            payment_verified_by = ?
-        WHERE id = ?
-      `,
-        JSON.stringify(payment),
-        now,
-        actor,
-        existing.id
-      );
-
-      const recordedRow = await db.get<{ total: number }>(
-        'SELECT COALESCE(SUM(amount), 0) AS total FROM payment_transactions WHERE booking_id = ?',
-        existing.id
-      );
-      const remainingToRecord = existing.total_booking_amount - Number(recordedRow?.total ?? 0);
-      if (remainingToRecord > 0) {
-        await db.run(
-          `
-          INSERT INTO payment_transactions (
-            id, booking_id, booking_reference, customer_name, trip_id, trip_title,
-            amount, payment_date, payment_method, reference_number, notes, recorded_by, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `,
-          `tx-${Date.now()}-${crypto.randomUUID().slice(0, 6)}`,
-          existing.id,
-          existing.booking_reference,
-          existing.customer_name,
-          existing.trip_id,
-          existing.trip_title,
-          remainingToRecord,
-          now.split('T')[0],
-          'Bank Transfer',
-          existing.payment_reference ?? null,
-          'Recorded automatically via 1-click Payment Verification',
-          actor,
-          now
-        );
-      }
-
-      await db.run(
-        `
-        INSERT INTO booking_audit_logs (booking_id, timestamp, action, actor, note)
-        VALUES (?, ?, ?, ?, ?)
-      `,
-        existing.id,
-        now,
-        'Payment Verified & Confirmed',
-        actor,
-        existing.payment_reference ? `Verified transaction ${existing.payment_reference}` : 'Payment verified'
-      );
-
-      const updated = await db.get<BookingRow>('SELECT * FROM bookings WHERE id = ?', existing.id);
-      const updatedBooking = await mapBookingRow(db, updated!);
-      syncBookingToSheets('booking_status_updated', updatedBooking);
-      const trip = await getLiveTripById(db, updatedBooking.tripId);
-      try {
-        await sendBookingEmail(db, 'booking_confirmed', updatedBooking, trip);
-      } catch {
-        // Non-fatal: payment already committed
-      }
-
-      res.json({ booking: updatedBooking });
-    } catch (err) {
       next(err);
     }
   });
@@ -684,7 +1207,12 @@ export function createAdminBookingsRouter(db: AppDatabase): Router {
 
       const booking = await mapBookingRow(db, existing);
       const trip = await getLiveTripById(db, booking.tripId);
-      const template = booking.bookingStatus === 'Confirmed' ? 'booking_confirmed' : 'booking_pending';
+      const template =
+        booking.bookingStatus === 'Confirmed'
+          ? 'booking_confirmed'
+          : booking.bookingStatus === 'Rejected'
+          ? 'booking_rejected'
+          : 'booking_pending';
       const result = await sendBookingEmail(db, template, booking, trip);
       res.json({ ok: true, template, ...result });
     } catch (err) {

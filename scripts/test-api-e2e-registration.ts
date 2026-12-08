@@ -1,0 +1,444 @@
+import assert from 'node:assert/strict';
+import type { AddressInfo } from 'node:net';
+import { createApp } from '../server/index.js';
+
+const TINY_PNG_BASE64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
+async function runTests() {
+  const { app, db } = await createApp(':memory:');
+  const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+
+  const { port } = server.address() as AddressInfo;
+  const baseUrl = `http://127.0.0.1:${port}/api`;
+
+  try {
+    // 1. Admin Login
+    const loginRes = await fetch(`${baseUrl}/admin/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'admin@northbound.pk', password: 'admin' })
+    });
+    assert.equal(loginRes.status, 200);
+    const { token } = (await loginRes.json()) as { token: string };
+    const authHeaders = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`
+    };
+
+    // 2. Create Draft trip with all 7 field types, policies, payment instructions & activities
+    const createTripRes = await fetch(`${baseUrl}/admin/trips`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        title: 'Concordia & K2 Base Camp Trek',
+        destination: 'Baltoro Glacier',
+        departureDate: '2027-07-01',
+        returnDate: '2027-07-14',
+        pricePerPerson: 165000,
+        image: '/photos/hunza-autumn.jpg',
+        description: 'High-altitude guided expedition to K2 Base Camp.',
+        activities: ['Glacier Trekking', 'Base Camp Camping'],
+        itinerary: [{ day: 1, title: 'Islamabad to Skardu', description: 'Flight or KKH drive.' }],
+        receiptUploadEnabled: true,
+        receiptUploadRequired: false,
+        paymentInstructions: 'Transfer to Meezan Bank IBAN PK00MEZN000123456789',
+        policies: [
+          {
+            id: 'pol-safety',
+            title: 'High Altitude Safety Policy',
+            content: 'Participants must follow expedition lead safety decisions.',
+            required: true
+          },
+          {
+            id: 'pol-photo',
+            title: 'Media Consent',
+            content: 'Optional permission for expedition photos.',
+            required: false
+          }
+        ],
+        customFields: [
+          { id: 'f-short', label: 'Passport Number', type: 'short_text', required: true },
+          { id: 'f-long', label: 'Trekking Background', type: 'long_text', required: false },
+          {
+            id: 'f-mc',
+            label: 'Tent Preference',
+            type: 'multiple_choice',
+            required: true,
+            options: ['Shared Tent', 'Single Tent']
+          },
+          {
+            id: 'f-cb',
+            label: 'Gear Needed',
+            type: 'checkboxes',
+            required: true,
+            options: ['Crampons', 'Sleeping Bag', 'Trekking Poles']
+          },
+          {
+            id: 'f-dd',
+            label: 'Meal Preference',
+            type: 'dropdown',
+            required: true,
+            options: ['Standard', 'Vegetarian']
+          },
+          { id: 'f-date', label: 'Date of Birth', type: 'date', required: true },
+          { id: 'f-file', label: 'Passport Scan', type: 'file_upload', required: true }
+        ],
+        status: 'Draft'
+      })
+    });
+    assert.equal(createTripRes.status, 201);
+    const { trip: draftTrip } = (await createTripRes.json()) as {
+      trip: { id: string; status: string; activeFormVersionNumber: number };
+    };
+    assert.equal(draftTrip.status, 'Draft');
+    assert.equal(draftTrip.activeFormVersionNumber, 1);
+
+    // Draft is hidden from public API
+    const hiddenCheck = await fetch(`${baseUrl}/trips/${draftTrip.id}`);
+    assert.equal(hiddenCheck.status, 404);
+    console.log('✓ Draft trip created with 7 field types & hidden from public API');
+
+    // 3. Publish trip
+    const pubRes = await fetch(`${baseUrl}/admin/trips/${draftTrip.id}/status`, {
+      method: 'PATCH',
+      headers: authHeaders,
+      body: JSON.stringify({ status: 'Published' })
+    });
+    assert.equal(pubRes.status, 200);
+
+    const publicDetailRes = await fetch(`${baseUrl}/trips/${draftTrip.id}`);
+    assert.equal(publicDetailRes.status, 200);
+    const { trip: publicTrip } = (await publicDetailRes.json()) as {
+      trip: { activeFormVersionNumber: number; unlimitedCapacity: boolean };
+    };
+    assert.equal(publicTrip.activeFormVersionNumber, 1);
+    assert.equal(publicTrip.unlimitedCapacity, true);
+    console.log('✓ Published trip visible with Form v1 and unlimited capacity');
+
+    // 4. Registration validation: missing compulsory policy -> 400
+    const missingPolicyRes = await fetch(`${baseUrl}/bookings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        tripId: draftTrip.id,
+        customerName: 'Amina Tariq',
+        phoneNumber: '+92 300 4455667',
+        email: 'amina@example.com',
+        numberOfParticipants: 1,
+        customAnswers: [
+          { fieldId: 'f-short', label: 'Passport Number', value: 'AB123456' },
+          { fieldId: 'f-mc', label: 'Tent Preference', value: 'Shared Tent' },
+          { fieldId: 'f-cb', label: 'Gear Needed', value: ['Crampons'] },
+          { fieldId: 'f-dd', label: 'Meal Preference', value: 'Standard' },
+          { fieldId: 'f-date', label: 'Date of Birth', value: '1995-04-12' },
+          {
+            fieldId: 'f-file',
+            label: 'Passport Scan',
+            value: 'passport.png',
+            file: { fileName: 'passport.png', mimeType: 'image/png', fileBase64: TINY_PNG_BASE64 }
+          }
+        ],
+        policyAcknowledgements: [{ policyId: 'pol-safety', accepted: false }]
+      })
+    });
+    assert.equal(missingPolicyRes.status, 400);
+    console.log('✓ Compulsory policy acknowledgement enforced (400)');
+
+    // 5. Valid registration (User 1) on Form v1 with receipt & idempotency key
+    const idemKey = 'idem-e2e-user-1';
+    const user1Payload = {
+      tripId: draftTrip.id,
+      customerName: 'Amina Tariq',
+      phoneNumber: '+92 300 4455667',
+      email: 'amina@example.com',
+      numberOfParticipants: 2,
+      idempotencyKey: idemKey,
+      paymentReference: 'IBFT-998811',
+      paymentReceipt: {
+        fileName: 'receipt.png',
+        mimeType: 'image/png',
+        fileBase64: TINY_PNG_BASE64
+      },
+      customAnswers: [
+        { fieldId: 'f-short', label: 'Passport Number', value: 'AB123456' },
+        { fieldId: 'f-long', label: 'Trekking Background', value: 'Completed Fairy Meadows' },
+        { fieldId: 'f-mc', label: 'Tent Preference', value: 'Shared Tent' },
+        { fieldId: 'f-cb', label: 'Gear Needed', value: ['Crampons', 'Trekking Poles'] },
+        { fieldId: 'f-dd', label: 'Meal Preference', value: 'Vegetarian' },
+        { fieldId: 'f-date', label: 'Date of Birth', value: '1995-04-12' },
+        {
+          fieldId: 'f-file',
+          label: 'Passport Scan',
+          value: 'passport.png',
+          file: { fileName: 'passport.png', mimeType: 'image/png', fileBase64: TINY_PNG_BASE64 }
+        }
+      ],
+      policyAcknowledgements: [
+        { policyId: 'pol-safety', accepted: true },
+        { policyId: 'pol-photo', accepted: false }
+      ]
+    };
+
+    const reg1Res = await fetch(`${baseUrl}/bookings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(user1Payload)
+    });
+    assert.equal(reg1Res.status, 201);
+    const { booking: booking1 } = (await reg1Res.json()) as {
+      booking: {
+        id: string;
+        bookingReference: string;
+        bookingStatus: string;
+        formVersionNumber: number;
+        payment: { status: string };
+        paymentReceiptUrl: string;
+        uploadedFiles: Array<{ url: string }>;
+      };
+    };
+    assert.equal(booking1.bookingStatus, 'Pending');
+    assert.equal(booking1.payment.status, 'Unpaid');
+    assert.equal(booking1.formVersionNumber, 1);
+    assert.ok(booking1.paymentReceiptUrl);
+    assert.equal(booking1.uploadedFiles.length, 1);
+
+    // Duplicate submission with same idempotencyKey returns existing booking
+    const dupRes = await fetch(`${baseUrl}/bookings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(user1Payload)
+    });
+    assert.equal(dupRes.status, 200);
+    const dupData = (await dupRes.json()) as { deduplicated: boolean; booking: { id: string } };
+    assert.equal(dupData.deduplicated, true);
+    assert.equal(dupData.booking.id, booking1.id);
+    console.log('✓ User 1 registered on Form v1 (Pending despite receipt) & idempotency prevented duplicate');
+
+    // 6. Security check: unauthenticated file access blocked; Pending booking blocked from boarding pass
+    const unauthFileRes = await fetch(`http://127.0.0.1:${port}${booking1.uploadedFiles[0].url}`);
+    assert.equal(unauthFileRes.status, 401);
+
+    const authFileRes = await fetch(`http://127.0.0.1:${port}${booking1.uploadedFiles[0].url}`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    assert.equal(authFileRes.status, 200);
+
+    const pendingBpAdminRes = await fetch(`${baseUrl}/admin/bookings/${booking1.id}/boarding-pass.pdf`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    assert.equal(pendingBpAdminRes.status, 400);
+
+    const pendingBpTrackRes = await fetch(`${baseUrl}/bookings/track/boarding-pass`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ bookingReference: booking1.bookingReference, contact: 'amina@example.com' })
+    });
+    assert.equal(pendingBpTrackRes.status, 403);
+    console.log('✓ Protected uploads require admin auth (401) & Pending bookings cannot get boarding pass');
+
+    // 7. Edit published trip form -> creates Form v2 and disables receipt upload
+    const editTripRes = await fetch(`${baseUrl}/admin/trips/${draftTrip.id}`, {
+      method: 'PUT',
+      headers: authHeaders,
+      body: JSON.stringify({
+        receiptUploadEnabled: false,
+        customFields: [
+          { id: 'f-short', label: 'CNIC or Passport Number', type: 'short_text', required: true },
+          { id: 'f-v2-new', label: 'Emergency Contact', type: 'short_text', required: true }
+        ],
+        policies: [
+          {
+            id: 'pol-safety',
+            title: 'High Altitude Safety Policy',
+            content: 'Updated safety rules.',
+            required: true
+          }
+        ]
+      })
+    });
+    assert.equal(editTripRes.status, 200);
+    const { trip: updatedTrip } = (await editTripRes.json()) as {
+      trip: { activeFormVersionNumber: number; receiptUploadEnabled: boolean };
+    };
+    assert.equal(updatedTrip.activeFormVersionNumber, 2);
+    assert.equal(updatedTrip.receiptUploadEnabled, false);
+
+    const versionsRes = await fetch(`${baseUrl}/admin/trips/${draftTrip.id}/form-versions`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    assert.equal(versionsRes.status, 200);
+    const { versions } = (await versionsRes.json()) as {
+      versions: Array<{ versionNumber: number; submissionCount: number }>;
+    };
+    assert.equal(versions.length, 2);
+    console.log('✓ Editing published form created Form v2 while preserving Form v1');
+
+    // 8. User 2 tries uploading receipt when disabled -> 400; then registers on Form v2
+    const disabledReceiptRes = await fetch(`${baseUrl}/bookings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        tripId: draftTrip.id,
+        customerName: 'Bilal Raza',
+        phoneNumber: '+92 321 1234567',
+        email: 'bilal.v2@example.com',
+        numberOfParticipants: 1,
+        paymentReceipt: { fileName: 'r.png', mimeType: 'image/png', fileBase64: TINY_PNG_BASE64 },
+        customAnswers: [
+          { fieldId: 'f-short', label: 'CNIC or Passport Number', value: '35201-000' },
+          { fieldId: 'f-v2-new', label: 'Emergency Contact', value: '03001112233' }
+        ],
+        policyAcknowledgements: [{ policyId: 'pol-safety', accepted: true }]
+      })
+    });
+    assert.equal(disabledReceiptRes.status, 400);
+
+    const reg2Res = await fetch(`${baseUrl}/bookings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        tripId: draftTrip.id,
+        customerName: 'Bilal Raza',
+        phoneNumber: '+92 321 1234567',
+        email: 'bilal.v2@example.com',
+        numberOfParticipants: 1,
+        customAnswers: [
+          { fieldId: 'f-short', label: 'CNIC or Passport Number', value: '35201-000' },
+          { fieldId: 'f-v2-new', label: 'Emergency Contact', value: '03001112233' }
+        ],
+        policyAcknowledgements: [{ policyId: 'pol-safety', accepted: true }]
+      })
+    });
+    assert.equal(reg2Res.status, 201);
+    const { booking: booking2 } = (await reg2Res.json()) as {
+      booking: { id: string; bookingReference: string; formVersionNumber: number };
+    };
+    assert.equal(booking2.formVersionNumber, 2);
+
+    // Verify User 1 still has Form v1 snapshot & 7 answers
+    const fetchB1Res = await fetch(`${baseUrl}/admin/bookings/${booking1.id}`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    const { booking: b1Fresh } = (await fetchB1Res.json()) as {
+      booking: { formVersionNumber: number; formSnapshot: { fields: unknown[] }; customAnswers: unknown[] };
+    };
+    assert.equal(b1Fresh.formVersionNumber, 1);
+    assert.equal(b1Fresh.formSnapshot.fields.length, 7);
+    assert.equal(b1Fresh.customAnswers.length, 7);
+    console.log('✓ User 2 bound to Form v2; User 1 historical Form v1 responses & snapshot intact');
+
+    // 9. Internal note + Approve User 1 -> Confirmed + Boarding Pass PDF + Idempotent no duplicate email
+    const noteRes = await fetch(`${baseUrl}/admin/bookings/${booking1.id}/notes`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ content: 'IBFT verified against Meezan statement.' })
+    });
+    assert.equal(noteRes.status, 201);
+
+    const approveRes = await fetch(`${baseUrl}/admin/bookings/${booking1.id}/approve`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ note: 'Approved by test' })
+    });
+    assert.equal(approveRes.status, 200);
+    const { booking: approvedB1 } = (await approveRes.json()) as {
+      booking: {
+        bookingStatus: string;
+        boardingPassAvailable: boolean;
+        confirmationEmailSentAt: string;
+        internalNotes: unknown[];
+        emailLogs: Array<{ template: string; attachmentName?: string }>;
+      };
+    };
+    assert.equal(approvedB1.bookingStatus, 'Confirmed');
+    assert.equal(approvedB1.boardingPassAvailable, true);
+    assert.ok(approvedB1.confirmationEmailSentAt);
+    assert.equal(approvedB1.internalNotes.length, 1);
+    const confirmEmails = approvedB1.emailLogs.filter((l) => l.template === 'booking_confirmed');
+    assert.equal(confirmEmails.length, 1);
+    assert.ok(confirmEmails[0].attachmentName?.endsWith('.pdf'));
+
+    // Second approve call must NOT send duplicate confirmation email
+    const approveAgainRes = await fetch(`${baseUrl}/admin/bookings/${booking1.id}/approve`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({})
+    });
+    assert.equal(approveAgainRes.status, 200);
+    const approveAgainData = (await approveAgainRes.json()) as {
+      alreadyConfirmed: boolean;
+      booking: { emailLogs: Array<{ template: string }> };
+    };
+    assert.equal(approveAgainData.alreadyConfirmed, true);
+    assert.equal(
+      approveAgainData.booking.emailLogs.filter((l) => l.template === 'booking_confirmed').length,
+      1
+    );
+
+    // Download PDF from both admin & public track endpoint
+    const adminPdfRes = await fetch(`${baseUrl}/admin/bookings/${booking1.id}/boarding-pass.pdf`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    assert.equal(adminPdfRes.status, 200);
+    const pdfBytes = Buffer.from(await adminPdfRes.arrayBuffer());
+    assert.equal(pdfBytes.subarray(0, 5).toString('ascii'), '%PDF-');
+    assert.ok(pdfBytes.length > 1000);
+
+    const trackPdfRes = await fetch(`${baseUrl}/bookings/track/boarding-pass`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ bookingReference: booking1.bookingReference, contact: 'amina@example.com' })
+    });
+    assert.equal(trackPdfRes.status, 200);
+    console.log('✓ Approval generated valid PDF boarding pass, sent 1 email with attachment, prevented duplicate email');
+
+    // 10. Reject User 2 (requires reason)
+    const rejectNoReasonRes = await fetch(`${baseUrl}/admin/bookings/${booking2.id}/reject`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ reason: '' })
+    });
+    assert.equal(rejectNoReasonRes.status, 400);
+
+    const rejectRes = await fetch(`${baseUrl}/admin/bookings/${booking2.id}/reject`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ reason: 'Payment not received within deadline.' })
+    });
+    assert.equal(rejectRes.status, 200);
+    const { booking: rejectedB2 } = (await rejectRes.json()) as {
+      booking: {
+        bookingStatus: string;
+        rejectionReason: string;
+        emailLogs: Array<{ template: string }>;
+      };
+    };
+    assert.equal(rejectedB2.bookingStatus, 'Rejected');
+    assert.equal(rejectedB2.rejectionReason, 'Payment not received within deadline.');
+    assert.ok(rejectedB2.emailLogs.some((l) => l.template === 'booking_rejected'));
+
+    // Archive trip
+    const archiveRes = await fetch(`${baseUrl}/admin/trips/${draftTrip.id}/status`, {
+      method: 'PATCH',
+      headers: authHeaders,
+      body: JSON.stringify({ status: 'Archived' })
+    });
+    assert.equal(archiveRes.status, 200);
+    const archivedPublicRes = await fetch(`${baseUrl}/trips/${draftTrip.id}`);
+    assert.equal(archivedPublicRes.status, 404);
+    console.log('✓ Rejection workflow, rejection email, and trip archiving verified');
+
+    console.log('\nAll E2E Dynamic Registration & Boarding Pass tests passed!');
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    db.close();
+  }
+}
+
+runTests().catch((err) => {
+  console.error('E2E Registration test failed:', err);
+  process.exit(1);
+});

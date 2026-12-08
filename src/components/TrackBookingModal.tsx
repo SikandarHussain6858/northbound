@@ -12,7 +12,8 @@ import {
   Calendar,
   Users,
   Ticket,
-  ArrowLeft
+  ArrowLeft,
+  Download
 } from 'lucide-react';
 import { api } from '../services/api';
 
@@ -197,6 +198,23 @@ export const TrackBookingModal: React.FC<TrackBookingModalProps> = ({ isOpen, on
               </span>
             </div>
 
+            {/* Rejected Reason Callout */}
+            {result.booking.bookingStatus === 'Rejected' && (
+              <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 space-y-1 text-xs">
+                <p className="font-bold text-rose-900 uppercase tracking-wider">Registration Rejected</p>
+                <p className="text-rose-800">
+                  {result.booking.rejectionReason || 'Your registration could not be confirmed at this time.'}
+                </p>
+              </div>
+            )}
+
+            {/* Pending Notice */}
+            {result.booking.bookingStatus === 'Pending' && (
+              <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
+                <strong>Status: Pending Verification.</strong> Your personalized Boarding Pass PDF will be unlocked and emailed to you once our team confirms your payment.
+              </div>
+            )}
+
             {/* Auto-Unlocked WhatsApp Group Card (Confirmed Only) */}
             {result.booking.bookingStatus === 'Confirmed' && result.trip?.whatsappGroupLink && (
               <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -220,11 +238,12 @@ export const TrackBookingModal: React.FC<TrackBookingModalProps> = ({ isOpen, on
               </div>
             )}
 
-            {/* Printable Digital Boarding Pass */}
-            <div
-              id="boarding-pass-card"
-              className="rounded-2xl border border-slate-200 overflow-hidden bg-white shadow-sm"
-            >
+            {/* Printable Digital Boarding Pass (Hidden when Rejected) */}
+            {result.booking.bookingStatus !== 'Rejected' && (
+              <div
+                id="boarding-pass-card"
+                className="rounded-2xl border border-slate-200 overflow-hidden bg-white shadow-sm"
+              >
               <div className="bg-[#0F162A] text-white px-5 py-4 flex items-center justify-between">
                 <div>
                   <p className="text-[10px] uppercase tracking-widest text-slate-300 font-semibold">
@@ -314,20 +333,40 @@ export const TrackBookingModal: React.FC<TrackBookingModalProps> = ({ isOpen, on
                 )}
               </div>
             </div>
+            )}
 
             {/* Footer Action */}
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
               <p className="text-[11px] text-slate-400">
-                Save or print this pass for check-in at your pickup point.
+                {result.booking.bookingStatus === 'Confirmed'
+                  ? 'Download your official Boarding Pass PDF for check-in at departure.'
+                  : 'Check back here for live status updates.'}
               </p>
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="inline-flex items-center space-x-2 px-4 py-2.5 rounded-xl bg-[#0F162A] hover:bg-[#1E293B] text-white text-xs font-semibold shadow-sm"
-              >
-                <Printer className="w-4 h-4" />
-                <span>Print / Save PDF</span>
-              </button>
+              {result.booking.bookingStatus === 'Confirmed' && (
+                <div className="flex items-center space-x-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void api.downloadTrackedBoardingPassPdf(
+                        result.booking.bookingReference,
+                        contact.trim()
+                      )
+                    }
+                    className="inline-flex items-center space-x-2 px-4 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold shadow-sm"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>Download Boarding Pass PDF</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="inline-flex items-center space-x-2 px-4 py-2.5 rounded-xl bg-[#0F162A] hover:bg-[#1E293B] text-white text-xs font-semibold shadow-sm"
+                  >
+                    <Printer className="w-4 h-4" />
+                    <span>Print</span>
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         )}

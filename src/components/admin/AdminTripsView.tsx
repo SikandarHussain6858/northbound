@@ -11,11 +11,13 @@ import {
   Wallet,
   Link2,
   Download,
-  CalendarCheck
+  CalendarCheck,
+  Archive
 } from 'lucide-react';
 import { api, ApiError } from '../../services/api';
 import { Trip, TripStatus } from '../../types/trip';
 import { TripFormModal } from './TripFormModal';
+import { TripPreviewModal } from './TripPreviewModal';
 import { RowActionMenu, type RowActionItem } from './RowActionMenu';
 
 export const AdminTripsView: React.FC = () => {
@@ -26,6 +28,7 @@ export const AdminTripsView: React.FC = () => {
   // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingTrip, setEditingTrip] = useState<Trip | null>(null);
+  const [previewTrip, setPreviewTrip] = useState<Trip | null>(null);
 
   // Deletion Confirmation Modal State
   const [deleteCandidate, setDeleteCandidate] = useState<Trip | null>(null);
@@ -94,6 +97,16 @@ export const AdminTripsView: React.FC = () => {
     }
   };
 
+  const handleArchiveTrip = async (trip: Trip) => {
+    try {
+      await api.updateAdminTripStatus(trip.id, 'Archived');
+      await loadTrips();
+      showNotice(`Trip "${trip.title}" has been archived and hidden from the public website.`);
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : 'Failed to archive trip.');
+    }
+  };
+
   const confirmDelete = async () => {
     if (!deleteCandidate) return;
     try {
@@ -135,6 +148,7 @@ export const AdminTripsView: React.FC = () => {
   const totalTrips = trips.length;
   const publishedCount = trips.filter((t) => t.status === 'Published').length;
   const draftCount = trips.filter((t) => t.status === 'Draft').length;
+  const archivedCount = trips.filter((t) => t.status === 'Archived').length;
 
   return (
     <div className="space-y-6 animate-fadeIn font-poppins">
@@ -172,7 +186,8 @@ export const AdminTripsView: React.FC = () => {
             {[
               { key: 'All', label: `All (${totalTrips})` },
               { key: 'Published', label: `Live (${publishedCount})` },
-              { key: 'Draft', label: `Draft (${draftCount})` }
+              { key: 'Draft', label: `Draft (${draftCount})` },
+              { key: 'Archived', label: `Archived (${archivedCount})` }
             ].map((tab) => (
               <button
                 key={tab.key}
@@ -205,7 +220,7 @@ export const AdminTripsView: React.FC = () => {
             <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider font-semibold border-b border-slate-100">
               <tr>
                 <th className="px-5 py-3.5">Trip</th>
-                <th className="px-5 py-3.5">Seats</th>
+                <th className="px-5 py-3.5">Registrations &amp; Form</th>
                 <th className="px-5 py-3.5">Price</th>
                 <th className="px-5 py-3.5">Status</th>
                 <th className="px-5 py-3.5 text-right">Actions</th>
@@ -224,8 +239,12 @@ export const AdminTripsView: React.FC = () => {
                 </tr>
               ) : (
                 filteredTrips.map((trip) => {
-                  const occupancy = Math.round((trip.bookedSeats / Math.max(1, trip.totalSeats)) * 100);
                   const menuItems: RowActionItem[] = [
+                    {
+                      label: 'Preview Trip & Form',
+                      icon: <Eye className="w-3.5 h-3.5 text-slate-700" />,
+                      onClick: () => setPreviewTrip(trip)
+                    },
                     {
                       label: 'Copy Booking Link',
                       icon: <Link2 className="w-3.5 h-3.5 text-indigo-600" />,
@@ -251,7 +270,7 @@ export const AdminTripsView: React.FC = () => {
                       }
                     },
                     {
-                      label: trip.status === 'Published' ? 'Hide from Website (Draft)' : 'Publish to Website',
+                      label: trip.status === 'Published' ? 'Unpublish (Draft)' : 'Publish to Website',
                       icon:
                         trip.status === 'Published' ? (
                           <EyeOff className="w-3.5 h-3.5 text-slate-500" />
@@ -259,14 +278,23 @@ export const AdminTripsView: React.FC = () => {
                           <Eye className="w-3.5 h-3.5 text-emerald-600" />
                         ),
                       onClick: () => void handleTogglePublish(trip)
-                    },
-                    {
-                      label: 'Delete Trip',
-                      icon: <Trash2 className="w-3.5 h-3.5" />,
-                      danger: true,
-                      onClick: () => setDeleteCandidate(trip)
                     }
                   ];
+
+                  if (trip.status !== 'Archived') {
+                    menuItems.push({
+                      label: 'Archive Trip',
+                      icon: <Archive className="w-3.5 h-3.5 text-amber-600" />,
+                      onClick: () => void handleArchiveTrip(trip)
+                    });
+                  }
+
+                  menuItems.push({
+                    label: 'Delete Trip',
+                    icon: <Trash2 className="w-3.5 h-3.5" />,
+                    danger: true,
+                    onClick: () => setDeleteCandidate(trip)
+                  });
 
                   return (
                     <tr key={trip.id} className="hover:bg-slate-50/70 transition-colors">
@@ -294,21 +322,17 @@ export const AdminTripsView: React.FC = () => {
                         </div>
                       </td>
 
-                      {/* Seats */}
-                      <td className="px-5 py-4 min-w-[150px]">
-                        <div className="flex items-center justify-between text-xs mb-1">
-                          <span className="font-semibold text-slate-900">
-                            {trip.bookedSeats} / {trip.totalSeats} booked
-                          </span>
-                          <span className="text-slate-500">{trip.spotsLeft} left</span>
+                      {/* Registrations & Form Version */}
+                      <td className="px-5 py-4 min-w-[160px]">
+                        <div className="text-xs font-semibold text-slate-900">
+                          {trip.bookedSeats} registered
                         </div>
-                        <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
-                          <div
-                            className={`h-full rounded-full ${
-                              occupancy >= 80 ? 'bg-amber-500' : 'bg-slate-900'
-                            }`}
-                            style={{ width: `${Math.min(100, occupancy)}%` }}
-                          />
+                        <div className="flex items-center space-x-1.5 mt-1">
+                          <span className="text-[11px] text-emerald-700 font-medium">Unlimited capacity</span>
+                          <span className="text-slate-300">·</span>
+                          <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700">
+                            Form v{trip.activeFormVersionNumber ?? 1}
+                          </span>
                         </div>
                       </td>
 
@@ -361,6 +385,13 @@ export const AdminTripsView: React.FC = () => {
         onClose={() => setIsModalOpen(false)}
         onSave={handleSaveTrip}
         initialTrip={editingTrip}
+      />
+
+      {/* Trip Preview Modal */}
+      <TripPreviewModal
+        isOpen={Boolean(previewTrip)}
+        onClose={() => setPreviewTrip(null)}
+        trip={previewTrip}
       />
 
       {/* Delete Confirmation Dialog */}

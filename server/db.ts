@@ -367,9 +367,33 @@ export async function initDatabase(dbPath?: string): Promise<AppDatabase> {
     CREATE INDEX IF NOT EXISTS idx_tx_trip_id ON payment_transactions(trip_id);
     CREATE INDEX IF NOT EXISTS idx_expenses_trip_id ON expenses(trip_id);
     CREATE INDEX IF NOT EXISTS idx_refunds_trip_id ON refunds(trip_id);
+
+    CREATE TABLE IF NOT EXISTS trip_form_versions (
+      id TEXT PRIMARY KEY,
+      trip_id TEXT NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
+      version_number INTEGER NOT NULL,
+      fields_json TEXT NOT NULL,
+      policies_json TEXT NOT NULL DEFAULT '[]',
+      receipt_upload_enabled INTEGER NOT NULL DEFAULT 1,
+      receipt_upload_required INTEGER NOT NULL DEFAULT 0,
+      payment_instructions TEXT,
+      is_published INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      UNIQUE(trip_id, version_number)
+    );
+    CREATE INDEX IF NOT EXISTS idx_form_versions_trip_id ON trip_form_versions(trip_id);
+
+    CREATE TABLE IF NOT EXISTS booking_notes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      booking_id TEXT NOT NULL REFERENCES bookings(id) ON DELETE CASCADE,
+      author TEXT NOT NULL,
+      content TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_booking_notes_booking_id ON booking_notes(booking_id);
   `);
 
-  // Idempotent Phase 3 & Phase 5 column migrations
+  // Idempotent Phase 3, Phase 5 & Dynamic Registration column migrations
   const tripCols = (await db.all<{ name: string }>('PRAGMA table_info(trips)')).map((c) => c.name);
   if (!tripCols.includes('whatsapp_group_link')) {
     await db.run('ALTER TABLE trips ADD COLUMN whatsapp_group_link TEXT');
@@ -379,6 +403,27 @@ export async function initDatabase(dbPath?: string): Promise<AppDatabase> {
   }
   if (!tripCols.includes('reconciled_at')) {
     await db.run('ALTER TABLE trips ADD COLUMN reconciled_at TEXT');
+  }
+  if (!tripCols.includes('activities_json')) {
+    await db.run("ALTER TABLE trips ADD COLUMN activities_json TEXT NOT NULL DEFAULT '[]'");
+  }
+  if (!tripCols.includes('policies_json')) {
+    await db.run("ALTER TABLE trips ADD COLUMN policies_json TEXT NOT NULL DEFAULT '[]'");
+  }
+  if (!tripCols.includes('receipt_upload_enabled')) {
+    await db.run('ALTER TABLE trips ADD COLUMN receipt_upload_enabled INTEGER NOT NULL DEFAULT 1');
+  }
+  if (!tripCols.includes('receipt_upload_required')) {
+    await db.run('ALTER TABLE trips ADD COLUMN receipt_upload_required INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!tripCols.includes('payment_instructions')) {
+    await db.run('ALTER TABLE trips ADD COLUMN payment_instructions TEXT');
+  }
+  if (!tripCols.includes('active_form_version_id')) {
+    await db.run('ALTER TABLE trips ADD COLUMN active_form_version_id TEXT');
+  }
+  if (!tripCols.includes('active_form_version_number')) {
+    await db.run('ALTER TABLE trips ADD COLUMN active_form_version_number INTEGER NOT NULL DEFAULT 1');
   }
 
   const bookingCols = (await db.all<{ name: string }>('PRAGMA table_info(bookings)')).map((c) => c.name);
@@ -394,10 +439,47 @@ export async function initDatabase(dbPath?: string): Promise<AppDatabase> {
   if (!bookingCols.includes('payment_verified_by')) {
     await db.run('ALTER TABLE bookings ADD COLUMN payment_verified_by TEXT');
   }
+  if (!bookingCols.includes('form_version_id')) {
+    await db.run('ALTER TABLE bookings ADD COLUMN form_version_id TEXT');
+  }
+  if (!bookingCols.includes('form_version_number')) {
+    await db.run('ALTER TABLE bookings ADD COLUMN form_version_number INTEGER');
+  }
+  if (!bookingCols.includes('form_snapshot_json')) {
+    await db.run('ALTER TABLE bookings ADD COLUMN form_snapshot_json TEXT');
+  }
+  if (!bookingCols.includes('policy_acknowledgements_json')) {
+    await db.run("ALTER TABLE bookings ADD COLUMN policy_acknowledgements_json TEXT NOT NULL DEFAULT '[]'");
+  }
+  if (!bookingCols.includes('uploaded_files_json')) {
+    await db.run("ALTER TABLE bookings ADD COLUMN uploaded_files_json TEXT NOT NULL DEFAULT '[]'");
+  }
+  if (!bookingCols.includes('rejection_reason')) {
+    await db.run('ALTER TABLE bookings ADD COLUMN rejection_reason TEXT');
+  }
+  if (!bookingCols.includes('boarding_pass_file_id')) {
+    await db.run('ALTER TABLE bookings ADD COLUMN boarding_pass_file_id TEXT');
+  }
+  if (!bookingCols.includes('confirmation_email_sent_at')) {
+    await db.run('ALTER TABLE bookings ADD COLUMN confirmation_email_sent_at TEXT');
+  }
+  if (!bookingCols.includes('idempotency_key')) {
+    await db.run('ALTER TABLE bookings ADD COLUMN idempotency_key TEXT');
+  }
+  await db.run('CREATE INDEX IF NOT EXISTS idx_bookings_idempotency ON bookings(idempotency_key)');
+
+  const emailCols = (await db.all<{ name: string }>('PRAGMA table_info(email_logs)')).map((c) => c.name);
+  if (!emailCols.includes('attachment_name')) {
+    await db.run('ALTER TABLE email_logs ADD COLUMN attachment_name TEXT');
+  }
+  if (!emailCols.includes('attempts')) {
+    await db.run('ALTER TABLE email_logs ADD COLUMN attempts INTEGER NOT NULL DEFAULT 1');
+  }
 
   const shouldSeedDemo = !db.isRemote || process.env.SEED_DEMO_DATA === 'true';
 
   await seedDatabase(db, shouldSeedDemo);
+  await backfillTripFormVersions(db);
 
   if (shouldSeedDemo) {
     await backfillCustomersFromBookings(db);
@@ -719,6 +801,55 @@ async function seedDatabase(db: AppDatabase, shouldSeedDemo: boolean): Promise<v
           rfd.createdAt
         );
       }
+    }
+  }
+}
+
+async function backfillTripFormVersions(db: AppDatabase): Promise<void> {
+  const trips = await db.all<{
+    id: string;
+    custom_fields_json: string;
+    policies_json: string | null;
+    receipt_upload_enabled: number | null;
+    receipt_upload_required: number | null;
+    payment_instructions: string | null;
+    status: string;
+    created_at: string;
+  }>(
+    'SELECT id, custom_fields_json, policies_json, receipt_upload_enabled, receipt_upload_required, payment_instructions, status, created_at FROM trips'
+  );
+
+  for (const trip of trips) {
+    const existing = await db.get<{ id: string; version_number: number }>(
+      'SELECT id, version_number FROM trip_form_versions WHERE trip_id = ? ORDER BY version_number DESC LIMIT 1',
+      trip.id
+    );
+    if (!existing) {
+      const versionId = `fv_${trip.id}_v1`;
+      const isPublished = trip.status === 'Published' ? 1 : 0;
+      await db.run(
+        `
+        INSERT INTO trip_form_versions (
+          id, trip_id, version_number, fields_json, policies_json,
+          receipt_upload_enabled, receipt_upload_required, payment_instructions,
+          is_published, created_at
+        ) VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?)
+      `,
+        versionId,
+        trip.id,
+        trip.custom_fields_json || '[]',
+        trip.policies_json || '[]',
+        trip.receipt_upload_enabled ?? 1,
+        trip.receipt_upload_required ?? 0,
+        trip.payment_instructions ?? null,
+        isPublished,
+        trip.created_at || new Date().toISOString()
+      );
+      await db.run(
+        'UPDATE trips SET active_form_version_id = ?, active_form_version_number = 1 WHERE id = ?',
+        versionId,
+        trip.id
+      );
     }
   }
 }

@@ -8,6 +8,7 @@ import { Testimonials } from './components/Testimonials';
 import { Subscribe } from './components/Subscribe';
 import { Footer } from './components/Footer';
 import { VideoModal, AuthModal } from './components/Modals';
+import { TripDetailModal } from './components/TripDetailModal';
 import { ReservationModal } from './components/ReservationModal';
 import { TrackBookingModal } from './components/TrackBookingModal';
 import { ScrollProgressBar } from './components/ScrollProgressBar';
@@ -35,13 +36,17 @@ export const App: React.FC = () => {
     price: string;
   } | null>(null);
 
-  // Reservation Modal State
+  // Trip Detail & Reservation Modal State
+  const [detailModalOpen, setDetailModalOpen] = useState(false);
+  const [detailTripId, setDetailTripId] = useState<string | null>(null);
   const [reservationModalOpen, setReservationModalOpen] = useState(false);
   const [trackModalOpen, setTrackModalOpen] = useState(
     typeof window !== 'undefined' && window.location.hash === '#/track'
   );
   const [reservationTripId, setReservationTripId] = useState<string | null>(null);
   const { trips: publicTrips } = usePublicTrips();
+  const detailTrip: Trip | null =
+    (detailTripId && publicTrips.find((t) => t.id === detailTripId)) || null;
   const reservationTrip: Trip | null =
     (reservationTripId && publicTrips.find((t) => t.id === reservationTripId)) || null;
 
@@ -137,7 +142,13 @@ export const App: React.FC = () => {
           onBookTrip={handleSelectTrip}
         />
 
-        <UpcomingTrips onBookTrip={handleSelectTrip} />
+        <UpcomingTrips
+          onBookTrip={handleSelectTrip}
+          onSelectTrip={(t) => {
+            setDetailTripId(t.id);
+            setDetailModalOpen(true);
+          }}
+        />
 
         <PastTrips />
 
@@ -164,6 +175,18 @@ export const App: React.FC = () => {
         mode={authMode}
         onClose={() => setAuthModalOpen(false)}
         onSwitchMode={(mode) => setAuthMode(mode)}
+      />
+
+      {/* Public Trip Detail & Registration Flow */}
+      <TripDetailModal
+        isOpen={detailModalOpen}
+        onClose={() => setDetailModalOpen(false)}
+        trip={detailTrip}
+        onRegister={(t) => {
+          setDetailModalOpen(false);
+          setReservationTripId(t.id);
+          setReservationModalOpen(true);
+        }}
       />
 
       {/* Public Reservation Modal directly connected to Store & Admin Panel */}
