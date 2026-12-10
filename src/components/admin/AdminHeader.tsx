@@ -12,7 +12,7 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({ onMenuToggle, activeRo
     if (activeRoute.startsWith('#/admin/trips')) {
       return {
         title: 'Trips',
-        subtitle: 'Create trips, manage seats, and share booking links'
+        subtitle: 'Create trips, build registration forms, and open or close responses'
       };
     }
     if (activeRoute.startsWith('#/admin/past-trips')) {
@@ -27,12 +27,6 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({ onMenuToggle, activeRo
         subtitle: 'Past travelers, newsletter subscribers, and trip announcements'
       };
     }
-    if (activeRoute.startsWith('#/admin/finance')) {
-      return {
-        title: 'Finance',
-        subtitle: 'Track payments collected, trip expenses, and net profit'
-      };
-    }
     if (activeRoute.startsWith('#/admin/settings')) {
       return {
         title: 'Settings',
@@ -40,8 +34,8 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({ onMenuToggle, activeRo
       };
     }
     return {
-      title: 'Bookings',
-      subtitle: 'Review new seat requests and confirm payments'
+      title: 'Registrations',
+      subtitle: 'Review form submissions, verify receipts, and export to Excel'
     };
   };
 

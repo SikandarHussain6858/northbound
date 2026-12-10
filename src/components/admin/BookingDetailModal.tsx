@@ -18,7 +18,9 @@ import {
   MessageSquarePlus,
   Send,
   Ticket,
-  Receipt
+  Receipt,
+  Edit2,
+  Trash2
 } from 'lucide-react';
 import { Booking } from '../../types/booking';
 import { Trip } from '../../types/trip';
@@ -31,6 +33,8 @@ interface BookingDetailModalProps {
   isOpen: boolean;
   onClose: () => void;
   onStatusChanged?: (updated: Booking) => void;
+  onEdit?: (booking: Booking) => void;
+  onDelete?: (booking: Booking) => void;
 }
 
 export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
@@ -38,7 +42,9 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
   trip,
   isOpen,
   onClose,
-  onStatusChanged
+  onStatusChanged,
+  onEdit,
+  onDelete
 }) => {
   const [statusNote, setStatusNote] = useState('');
   const [showRejectBox, setShowRejectBox] = useState(false);
@@ -358,7 +364,7 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
                     : 'bg-amber-50 text-amber-800 border border-amber-200'
                 }`}
               >
-                {booking.payment.status}
+                {booking.payment.status === 'Paid' ? 'Payment Verified' : 'Pending Verification'}
               </span>
             </div>
 
@@ -655,12 +661,34 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
 
         {/* Footer Controls */}
         <div className="flex-shrink-0 p-4 sm:p-5 border-t border-slate-100 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
-          <button
-            onClick={onClose}
-            className="px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100 transition-colors"
-          >
-            Close
-          </button>
+          <div className="flex items-center space-x-2">
+            <button
+              onClick={onClose}
+              className="px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100 transition-colors"
+            >
+              Close
+            </button>
+            {onEdit && (
+              <button
+                type="button"
+                onClick={() => onEdit(booking)}
+                className="inline-flex items-center space-x-1.5 px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-100"
+              >
+                <Edit2 className="w-3.5 h-3.5" />
+                <span>Edit</span>
+              </button>
+            )}
+            {onDelete && (
+              <button
+                type="button"
+                onClick={() => onDelete(booking)}
+                className="inline-flex items-center space-x-1.5 px-3.5 py-2.5 rounded-xl border border-rose-200 bg-rose-50 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Delete</span>
+              </button>
+            )}
+          </div>
 
           <div className="flex flex-wrap items-center gap-2">
             {booking.bookingStatus === 'Confirmed' && (

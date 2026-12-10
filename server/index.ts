@@ -14,11 +14,6 @@ import {
   createAdminCampaignsRouter
 } from './routes/customers.js';
 import { createPublicSettingsRouter, createAdminSettingsRouter } from './routes/settings.js';
-import {
-  createAdminFinanceRouter,
-  createAdminExpensesRouter,
-  createAdminRefundsRouter
-} from './routes/finance.js';
 import { createPublicMediaRouter, createAdminMediaRouter } from './routes/media.js';
 import { createPublicPastTripsRouter, createAdminPastTripsRouter } from './routes/pastTrips.js';
 import { createRequireAdminAuth } from './middleware/auth.js';
@@ -90,9 +85,6 @@ export async function createApp(dbPath?: string) {
   app.use('/api/admin/customers', createAdminCustomersRouter(db));
   app.use('/api/admin/campaigns', createAdminCampaignsRouter(db));
   app.use('/api/admin/settings', createAdminSettingsRouter(db));
-  app.use('/api/admin/finance', createAdminFinanceRouter(db));
-  app.use('/api/admin/expenses', createAdminExpensesRouter(db));
-  app.use('/api/admin/refunds', createAdminRefundsRouter(db));
   app.use('/api/admin/media', createAdminMediaRouter(db));
 
   const requireAdminAuth = createRequireAdminAuth(db);

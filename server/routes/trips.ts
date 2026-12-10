@@ -11,8 +11,10 @@ import {
   type TripRow
 } from '../mappers.js';
 import { createRequireAdminAuth } from '../middleware/auth.js';
-import type { TripCustomField, TripPolicy, TripStatus } from '../../src/types/trip.js';
-import type { CustomAnswer } from '../../src/types/booking.js';
+import { buildRegistrationsWorkbookBuffer } from '../services/excelExportService.js';
+import type { Trip, TripCustomField, TripPolicy, TripStatus } from '../../src/types/trip.js';
+import type { BookingUploadedFile, CustomAnswer } from '../../src/types/booking.js';
+import { mapBookingRow, type BookingRow } from '../mappers.js';
 
 const VALID_STATUSES: TripStatus[] = ['Draft', 'Published', 'Archived', 'Completed'];
 
@@ -250,6 +252,7 @@ export function createAdminTripsRouter(db: AppDatabase): Router {
       );
       const pricePerPerson = Number(body.pricePerPerson);
       const totalSeats = Number.isInteger(Number(body.totalSeats)) && Number(body.totalSeats) > 0 ? Number(body.totalSeats) : 0;
+      const registrationOpen = body.registrationOpen !== false;
       const image = typeof body.image === 'string' ? body.image.trim() : '';
       const description = typeof body.description === 'string' ? body.description.trim() : '';
 
@@ -278,7 +281,9 @@ export function createAdminTripsRouter(db: AppDatabase): Router {
       const groupSize =
         typeof body.groupSize === 'string' && body.groupSize.trim()
           ? body.groupSize.trim()
-          : 'Open Group (Unlimited)';
+          : totalSeats > 0
+          ? `Max ${totalSeats} participants`
+          : 'Open Registration';
 
       const customFields = normalizeFields(body.customFields);
       const policies = normalizePolicies(body.policies);
@@ -305,8 +310,8 @@ export function createAdminTripsRouter(db: AppDatabase): Router {
             description, activities_json, highlights_json, itinerary_json, included_json, excluded_json,
             instructions_json, policies_json, receipt_upload_enabled, receipt_upload_required,
             payment_instructions, active_form_version_id, active_form_version_number,
-            custom_fields_json, whatsapp_group_link, status, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            custom_fields_json, whatsapp_group_link, registration_open, status, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `,
           tripId,
           title,
@@ -341,6 +346,7 @@ export function createAdminTripsRouter(db: AppDatabase): Router {
           1,
           JSON.stringify(customFields),
           typeof body.whatsappGroupLink === 'string' && body.whatsappGroupLink.trim() ? body.whatsappGroupLink.trim() : null,
+          registrationOpen ? 1 : 0,
           status,
           now,
           now
@@ -401,9 +407,13 @@ export function createAdminTripsRouter(db: AppDatabase): Router {
       const pricePerPerson =
         body.pricePerPerson !== undefined ? Number(body.pricePerPerson) : existing.pricePerPerson;
       const totalSeats =
-        body.totalSeats !== undefined && Number.isInteger(Number(body.totalSeats))
+        body.totalSeats !== undefined && Number.isInteger(Number(body.totalSeats)) && Number(body.totalSeats) >= 0
           ? Number(body.totalSeats)
           : existing.totalSeats;
+      const registrationOpen =
+        body.registrationOpen !== undefined
+          ? Boolean(body.registrationOpen)
+          : existing.registrationOpen !== false;
       const image = typeof body.image === 'string' ? body.image.trim() : existing.image;
       const description = typeof body.description === 'string' ? body.description.trim() : existing.description;
 
@@ -420,7 +430,9 @@ export function createAdminTripsRouter(db: AppDatabase): Router {
       const groupSize =
         typeof body.groupSize === 'string' && body.groupSize.trim()
           ? body.groupSize.trim()
-          : existing.groupSize;
+          : totalSeats > 0
+          ? `Max ${totalSeats} participants`
+          : 'Open Registration';
       const now = new Date().toISOString();
 
       const nextCustomFields =
@@ -548,7 +560,7 @@ export function createAdminTripsRouter(db: AppDatabase): Router {
             activities_json = ?, highlights_json = ?, itinerary_json = ?, included_json = ?, excluded_json = ?,
             instructions_json = ?, policies_json = ?, receipt_upload_enabled = ?, receipt_upload_required = ?,
             payment_instructions = ?, active_form_version_id = ?, active_form_version_number = ?,
-            custom_fields_json = ?, whatsapp_group_link = ?, status = ?, updated_at = ?
+            custom_fields_json = ?, whatsapp_group_link = ?, registration_open = ?, status = ?, updated_at = ?
           WHERE id = ?
         `,
           title,
@@ -583,6 +595,7 @@ export function createAdminTripsRouter(db: AppDatabase): Router {
           activeVersionNumber,
           JSON.stringify(nextCustomFields),
           body.whatsappGroupLink !== undefined ? body.whatsappGroupLink || null : existing.whatsappGroupLink ?? null,
+          registrationOpen ? 1 : 0,
           status,
           now,
           id
@@ -626,9 +639,34 @@ export function createAdminTripsRouter(db: AppDatabase): Router {
     }
   });
 
+  router.patch('/:id/registration', async (req, res, next) => {
+    try {
+      const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+      const registrationOpen = Boolean(req.body?.registrationOpen);
+
+      const existing = await getLiveTripById(db, id);
+      if (!existing) {
+        res.status(404).json({ error: 'Expedition not found.' });
+        return;
+      }
+
+      await db.run(
+        'UPDATE trips SET registration_open = ?, updated_at = ? WHERE id = ?',
+        registrationOpen ? 1 : 0,
+        new Date().toISOString(),
+        id
+      );
+
+      res.json({ trip: await getLiveTripById(db, id) });
+    } catch (err) {
+      next(err);
+    }
+  });
+
   router.delete('/:id', async (req, res, next) => {
     try {
       const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+      const force = req.query.force === 'true' || req.query.force === '1';
       const existing = await getLiveTripById(db, id);
       if (!existing) {
         res.status(404).json({ error: 'Expedition not found.' });
@@ -640,16 +678,93 @@ export function createAdminTripsRouter(db: AppDatabase): Router {
         id
       );
 
-      if (Number(activeRow?.count ?? 0) > 0) {
+      if (!force && Number(activeRow?.count ?? 0) > 0) {
         res.status(409).json({
           error: `Cannot delete "${existing.title}" because it has ${activeRow?.count} active booking(s).`
         });
         return;
       }
 
-      await db.run("DELETE FROM bookings WHERE trip_id = ? AND booking_status IN ('Cancelled', 'Rejected')", id);
-      await db.run('DELETE FROM trips WHERE id = ?', id);
+      await db.transaction(async (tx) => {
+        if (force) {
+          const bookingRows = await tx.all<{
+            boarding_pass_file_id: string | null;
+            payment_receipt_url: string | null;
+            uploaded_files_json: string | null;
+          }>(
+            'SELECT boarding_pass_file_id, payment_receipt_url, uploaded_files_json FROM bookings WHERE trip_id = ?',
+            id
+          );
+          for (const b of bookingRows) {
+            const mediaIds = new Set<string>();
+            if (b.boarding_pass_file_id) mediaIds.add(b.boarding_pass_file_id);
+            if (b.payment_receipt_url) {
+              const receiptFile = b.payment_receipt_url.split('/').pop();
+              if (receiptFile) mediaIds.add(receiptFile);
+            }
+            if (b.uploaded_files_json) {
+              try {
+                const files = JSON.parse(b.uploaded_files_json) as BookingUploadedFile[];
+                for (const f of files) {
+                  if (f.fileId) mediaIds.add(f.fileId);
+                }
+              } catch {
+                // Ignore malformed JSON
+              }
+            }
+            for (const mediaId of mediaIds) {
+              await tx.run('DELETE FROM media_files WHERE id = ? OR filename = ?', mediaId, mediaId);
+            }
+          }
+          await tx.run('DELETE FROM bookings WHERE trip_id = ?', id);
+        } else {
+          await tx.run("DELETE FROM bookings WHERE trip_id = ? AND booking_status IN ('Cancelled', 'Rejected')", id);
+        }
+        await tx.run('DELETE FROM trip_form_versions WHERE trip_id = ?', id);
+        await tx.run('DELETE FROM trips WHERE id = ?', id);
+      });
+
       res.json({ deleted: true, id });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/:id/responses.xlsx', async (req, res, next) => {
+    try {
+      const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+      const trip = await getLiveTripById(db, id);
+      if (!trip) {
+        res.status(404).json({ error: 'Expedition not found.' });
+        return;
+      }
+
+      const statusFilter = typeof req.query.status === 'string' ? req.query.status : 'All';
+      const hasStatus = statusFilter && statusFilter !== 'All';
+      const rows = await db.all<BookingRow>(
+        `
+        SELECT *
+        FROM bookings
+        WHERE trip_id = ?
+          ${hasStatus ? 'AND booking_status = ?' : ''}
+        ORDER BY booking_date DESC, created_at DESC
+      `,
+        ...(hasStatus ? [id, statusFilter] : [id])
+      );
+
+      const bookings = await Promise.all(rows.map((r) => mapBookingRow(db, r)));
+      const tripsById = new Map<string, Trip>([[trip.id, trip]]);
+      const buffer = await buildRegistrationsWorkbookBuffer(bookings, tripsById, trip.title);
+
+      res.setHeader(
+        'Content-Type',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      );
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="responses-${id.replace(/[^A-Za-z0-9_-]/g, '_')}.xlsx"`
+      );
+      res.send(buffer);
     } catch (err) {
       next(err);
     }
@@ -665,6 +780,13 @@ export function createAdminTripsRouter(db: AppDatabase): Router {
       }
 
       const statusFilter = typeof req.query.status === 'string' ? req.query.status : '';
+      const statusClause =
+        statusFilter === 'All'
+          ? ''
+          : statusFilter === 'Confirmed' || statusFilter === 'Pending' || statusFilter === 'Rejected' || statusFilter === 'Cancelled'
+          ? `AND booking_status = '${statusFilter}'`
+          : "AND booking_status NOT IN ('Cancelled', 'Rejected')";
+
       const rows = await db.all<{
         booking_reference: string;
         booking_status: string;
@@ -676,6 +798,9 @@ export function createAdminTripsRouter(db: AppDatabase): Router {
         booking_date: string;
         form_version_number: number | null;
         special_requests: string | null;
+        payment_reference: string | null;
+        payment_receipt_url: string | null;
+        policy_acknowledgements_json: string | null;
         custom_answers_json: string;
       }>(
         `
@@ -690,11 +815,13 @@ export function createAdminTripsRouter(db: AppDatabase): Router {
           booking_date,
           form_version_number,
           special_requests,
+          payment_reference,
+          payment_receipt_url,
+          policy_acknowledgements_json,
           custom_answers_json
         FROM bookings
         WHERE trip_id = ?
-          AND booking_status NOT IN ('Cancelled', 'Rejected')
-          ${statusFilter === 'Confirmed' ? "AND booking_status = 'Confirmed'" : ''}
+          ${statusClause}
         ORDER BY booking_date ASC
       `,
         id
@@ -747,6 +874,9 @@ export function createAdminTripsRouter(db: AppDatabase): Router {
         'Seats',
         'Amount (PKR)',
         'Booking Date',
+        'Payment Ref',
+        'Receipt Uploaded',
+        'Policies Accepted',
         'Special Requests',
         'Form Version',
         ...customColumns.map((c) => c.label)
@@ -756,6 +886,15 @@ export function createAdminTripsRouter(db: AppDatabase): Router {
 
       rows.forEach((row, index) => {
         const answerMap = parsedAnswersPerRow[index];
+        let policiesSummary = '';
+        try {
+          const acks = JSON.parse(row.policy_acknowledgements_json || '[]') as Array<{ accepted: boolean }>;
+          if (acks.length > 0) {
+            policiesSummary = `${acks.filter((a) => a.accepted).length}/${acks.length}`;
+          }
+        } catch {
+          policiesSummary = '';
+        }
         const cells = [
           row.booking_reference,
           row.booking_status,
@@ -765,6 +904,9 @@ export function createAdminTripsRouter(db: AppDatabase): Router {
           row.number_of_participants,
           row.total_booking_amount,
           row.booking_date,
+          row.payment_reference ?? '',
+          row.payment_receipt_url ? 'Yes' : 'No',
+          policiesSummary,
           row.special_requests ?? '',
           row.form_version_number ? `v${row.form_version_number}` : 'v1',
           ...customColumns.map((c) => answerMap.get(c.id) ?? '')
@@ -774,7 +916,7 @@ export function createAdminTripsRouter(db: AppDatabase): Router {
 
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
       res.setHeader('Content-Disposition', `attachment; filename="manifest-${id}.csv"`);
-      res.send(lines.join('\r\n'));
+      res.send('\uFEFF' + lines.join('\r\n'));
     } catch (err) {
       next(err);
     }

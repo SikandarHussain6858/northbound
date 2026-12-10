@@ -73,10 +73,8 @@ export const TrackBookingModal: React.FC<TrackBookingModalProps> = ({ isOpen, on
     ? String(pickupAnswer.value)
     : 'Shared 48 hours before departure';
 
-  const paidAmount = result?.booking.payment?.amountReceived || 0;
-  const remainingAmount = result
-    ? Math.max(0, result.booking.totalBookingAmount - paidAmount)
-    : 0;
+  const isPaymentVerified =
+    result?.booking.bookingStatus === 'Confirmed' || result?.booking.payment?.status === 'Paid';
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-fadeIn overflow-y-auto font-poppins">
@@ -300,9 +298,9 @@ export const TrackBookingModal: React.FC<TrackBookingModalProps> = ({ isOpen, on
                   <div>
                     <span className="text-slate-400 block text-[11px]">Payment</span>
                     <span className="font-bold text-slate-900">
-                      {remainingAmount === 0
-                        ? `Paid (${result.booking.formattedAmount})`
-                        : `Paid PKR ${paidAmount.toLocaleString()} · Due PKR ${remainingAmount.toLocaleString()}`}
+                      {isPaymentVerified
+                        ? `Verified (${result.booking.formattedAmount})`
+                        : `${result.booking.formattedAmount} · Pending Verification`}
                     </span>
                   </div>
                 </div>

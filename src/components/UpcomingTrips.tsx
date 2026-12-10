@@ -31,7 +31,7 @@ export const UpcomingTrips: React.FC<UpcomingTripsProps> = ({ onBookTrip, onSele
             Upcoming Expeditions
           </h2>
           <p className="mt-2 text-sm sm:text-base text-[#475569]">
-            Live seat availability from Islamabad. Hover any trip to preview a second view from the route.
+            Upcoming departures from Islamabad. Click any expedition to view the itinerary and register.
           </p>
         </div>
 
@@ -146,8 +146,22 @@ export const UpcomingTrips: React.FC<UpcomingTripsProps> = ({ onBookTrip, onSele
                   )}
                   <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/15 to-transparent" />
 
-                  <div className="absolute top-4 right-4 bg-[#0F162A]/85 backdrop-blur-md text-white text-xs font-semibold px-3 py-1.5 rounded-full">
-                    Open Registration
+                  <div
+                    className={`absolute top-4 right-4 backdrop-blur-md text-white text-xs font-semibold px-3 py-1.5 rounded-full ${
+                      trip.registrationOpen === false
+                        ? 'bg-amber-900/90'
+                        : !trip.unlimitedCapacity && (trip.spotsLeft ?? 0) <= 0
+                        ? 'bg-rose-900/90'
+                        : 'bg-[#0F162A]/85'
+                    }`}
+                  >
+                    {trip.registrationOpen === false
+                      ? 'Registration Closed'
+                      : !trip.unlimitedCapacity && (trip.spotsLeft ?? 0) <= 0
+                      ? 'Sold Out'
+                      : !trip.unlimitedCapacity && trip.spotsLeft !== null
+                      ? `${trip.spotsLeft} seats left`
+                      : 'Open Registration'}
                   </div>
 
                   <div className="absolute bottom-4 left-5 right-5 flex items-end justify-between text-white gap-4">
@@ -187,8 +201,20 @@ export const UpcomingTrips: React.FC<UpcomingTripsProps> = ({ onBookTrip, onSele
                   </div>
 
                   <div className="flex items-center justify-between pt-4 border-t border-slate-100">
-                    <span className="text-xs font-medium text-emerald-700">
-                      Unlimited capacity
+                    <span
+                      className={`text-xs font-medium ${
+                        trip.registrationOpen === false
+                          ? 'text-amber-700'
+                          : !trip.unlimitedCapacity && (trip.spotsLeft ?? 0) <= 0
+                          ? 'text-rose-700'
+                          : 'text-emerald-700'
+                      }`}
+                    >
+                      {trip.registrationOpen === false
+                        ? 'Responses closed'
+                        : !trip.unlimitedCapacity && trip.spotsLeft !== null
+                        ? `${trip.spotsLeft} of ${trip.totalSeats} seats available`
+                        : 'Open registration'}
                     </span>
 
                     <button

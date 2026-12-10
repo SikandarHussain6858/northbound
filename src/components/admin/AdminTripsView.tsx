@@ -8,11 +8,13 @@ import {
   Edit2,
   Trash2,
   Compass,
-  Wallet,
   Link2,
   Download,
+  FileSpreadsheet,
   CalendarCheck,
-  Archive
+  Archive,
+  Lock,
+  Unlock
 } from 'lucide-react';
 import { api, ApiError } from '../../services/api';
 import { Trip, TripStatus } from '../../types/trip';
@@ -32,6 +34,7 @@ export const AdminTripsView: React.FC = () => {
 
   // Deletion Confirmation Modal State
   const [deleteCandidate, setDeleteCandidate] = useState<Trip | null>(null);
+  const [forceDeleteWithBookings, setForceDeleteWithBookings] = useState(false);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
 
   const loadTrips = useCallback(async () => {
@@ -107,10 +110,25 @@ export const AdminTripsView: React.FC = () => {
     }
   };
 
+  const handleToggleRegistration = async (trip: Trip) => {
+    const nextOpen = trip.registrationOpen === false;
+    try {
+      await api.toggleTripRegistration(trip.id, nextOpen);
+      await loadTrips();
+      showNotice(
+        nextOpen
+          ? `Registration reopened for "${trip.title}".`
+          : `Registration closed for "${trip.title}". Travelers can still view details, but submissions are paused.`
+      );
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : 'Failed to toggle registration status.');
+    }
+  };
+
   const confirmDelete = async () => {
     if (!deleteCandidate) return;
     try {
-      await api.deleteAdminTrip(deleteCandidate.id);
+      await api.deleteAdminTrip(deleteCandidate.id, forceDeleteWithBookings);
       await loadTrips();
       showNotice(`Trip "${deleteCandidate.title}" has been deleted.`);
     } catch (err) {
@@ -118,6 +136,7 @@ export const AdminTripsView: React.FC = () => {
       showNotice(msg);
     } finally {
       setDeleteCandidate(null);
+      setForceDeleteWithBookings(false);
     }
   };
 
@@ -251,23 +270,34 @@ export const AdminTripsView: React.FC = () => {
                       onClick: () => void handleCopyBookingLink(trip)
                     },
                     {
-                      label: 'View Bookings',
+                      label: 'View Registrations Sheet',
                       icon: <CalendarCheck className="w-3.5 h-3.5 text-slate-600" />,
                       onClick: () => {
                         window.location.hash = `#/admin/bookings?tripId=${encodeURIComponent(trip.id)}`;
                       }
                     },
                     {
-                      label: 'Download Passenger List',
+                      label: 'Export Excel (.xlsx)',
+                      icon: <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />,
+                      onClick: () => void api.downloadTripResponsesExcel(trip.id)
+                    },
+                    {
+                      label: 'Export CSV',
                       icon: <Download className="w-3.5 h-3.5 text-emerald-600" />,
                       onClick: () => void handleExportManifest(trip)
                     },
                     {
-                      label: 'Trip Finances',
-                      icon: <Wallet className="w-3.5 h-3.5 text-emerald-700" />,
-                      onClick: () => {
-                        window.location.hash = `#/admin/finance?tripId=${encodeURIComponent(trip.id)}`;
-                      }
+                      label:
+                        trip.registrationOpen === false
+                          ? 'Reopen Registration'
+                          : 'Close Registration',
+                      icon:
+                        trip.registrationOpen === false ? (
+                          <Unlock className="w-3.5 h-3.5 text-emerald-600" />
+                        ) : (
+                          <Lock className="w-3.5 h-3.5 text-amber-600" />
+                        ),
+                      onClick: () => void handleToggleRegistration(trip)
                     },
                     {
                       label: trip.status === 'Published' ? 'Unpublish (Draft)' : 'Publish to Website',
@@ -293,7 +323,10 @@ export const AdminTripsView: React.FC = () => {
                     label: 'Delete Trip',
                     icon: <Trash2 className="w-3.5 h-3.5" />,
                     danger: true,
-                    onClick: () => setDeleteCandidate(trip)
+                    onClick: () => {
+                      setForceDeleteWithBookings(false);
+                      setDeleteCandidate(trip);
+                    }
                   });
 
                   return (
@@ -325,10 +358,22 @@ export const AdminTripsView: React.FC = () => {
                       {/* Registrations & Form Version */}
                       <td className="px-5 py-4 min-w-[160px]">
                         <div className="text-xs font-semibold text-slate-900">
-                          {trip.bookedSeats} registered
+                          {trip.totalSeats > 0
+                            ? `${trip.bookedSeats} / ${trip.totalSeats} seats`
+                            : `${trip.bookedSeats} registered`}
                         </div>
-                        <div className="flex items-center space-x-1.5 mt-1">
-                          <span className="text-[11px] text-emerald-700 font-medium">Unlimited capacity</span>
+                        <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                          <span
+                            className={`text-[11px] font-medium ${
+                              trip.registrationOpen === false ? 'text-amber-700' : 'text-emerald-700'
+                            }`}
+                          >
+                            {trip.registrationOpen === false
+                              ? 'Responses Closed'
+                              : trip.totalSeats > 0
+                              ? `${trip.spotsLeft ?? 0} left`
+                              : 'Open capacity'}
+                          </span>
                           <span className="text-slate-300">·</span>
                           <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700">
                             Form v{trip.activeFormVersionNumber ?? 1}
@@ -381,6 +426,7 @@ export const AdminTripsView: React.FC = () => {
 
       {/* Trip Form Modal */}
       <TripFormModal
+        key={editingTrip?.id ?? (isModalOpen ? 'new-trip' : 'closed')}
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
         onSave={handleSaveTrip}
@@ -412,16 +458,39 @@ export const AdminTripsView: React.FC = () => {
               This will remove the trip from the admin catalog and unpublish it from the public website.
             </p>
 
+            {deleteCandidate.bookedSeats > 0 && (
+              <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 space-y-2 text-xs">
+                <p className="font-semibold text-amber-900">
+                  This trip currently has {deleteCandidate.bookedSeats} active registered seat(s).
+                </p>
+                <label className="flex items-start space-x-2 cursor-pointer text-amber-900">
+                  <input
+                    type="checkbox"
+                    checked={forceDeleteWithBookings}
+                    onChange={(e) => setForceDeleteWithBookings(e.target.checked)}
+                    className="w-4 h-4 mt-0.5 rounded border-amber-300 text-rose-600"
+                  />
+                  <span>
+                    Also permanently delete all registrations and uploaded files for this trip
+                  </span>
+                </label>
+              </div>
+            )}
+
             <div className="flex items-center justify-end space-x-3 pt-2">
               <button
-                onClick={() => setDeleteCandidate(null)}
+                onClick={() => {
+                  setDeleteCandidate(null);
+                  setForceDeleteWithBookings(false);
+                }}
                 className="px-4 py-2 rounded-xl border border-slate-200 text-xs sm:text-sm font-semibold text-slate-700 hover:bg-slate-100 transition-colors"
               >
                 Cancel
               </button>
               <button
                 onClick={confirmDelete}
-                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs sm:text-sm font-semibold shadow-sm transition-colors"
+                disabled={deleteCandidate.bookedSeats > 0 && !forceDeleteWithBookings}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs sm:text-sm font-semibold shadow-sm transition-colors disabled:opacity-50"
               >
                 Confirm Delete
               </button>

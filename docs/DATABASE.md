@@ -23,8 +23,8 @@
 ### Live Tables (V1–V5)
 
 #### `trips`
-- **Purpose:** Stores curated Northern Pakistan expeditions, pricing, capacity, itinerary, and per-trip registration form schema (`custom_fields_json`).
-- **Columns:** `id`, `title`, `destination`, `location`, `season`, `dates`, `departure_date`, `return_date`, `duration`, `price_per_person`, `formatted_price`, `group_size`, `total_seats`, `badge`, `badge_color`, `image`, `fallback_image`, `additional_images_json`, `description`, `highlights_json`, `itinerary_json`, `included_json`, `excluded_json`, `instructions_json`, `custom_fields_json`, `whatsapp_group_link`, `status` (`Draft` | `Published` | `Completed`), `is_financially_reconciled`, `reconciled_at`, `created_at`, `updated_at`.
+- **Purpose:** Stores curated Northern Pakistan expeditions, pricing, capacity (`total_seats = 0` means unlimited capacity; `> 0` means an optional seat cap), registration status (`registration_open`: `1` open, `0` closed), itinerary, and per-trip registration form schema (`custom_fields_json`).
+- **Columns:** `id`, `title`, `destination`, `location`, `season`, `dates`, `departure_date`, `return_date`, `duration`, `price_per_person`, `formatted_price`, `group_size`, `total_seats`, `registration_open`, `badge`, `badge_color`, `image`, `fallback_image`, `additional_images_json`, `description`, `highlights_json`, `itinerary_json`, `included_json`, `excluded_json`, `instructions_json`, `custom_fields_json`, `whatsapp_group_link`, `status` (`Draft` | `Published` | `Archived` | `Completed`), `is_financially_reconciled`, `reconciled_at`, `created_at`, `updated_at`.
 
 #### `bookings`
 - **Purpose:** Stores every customer reservation submitted via the website or admin panel.

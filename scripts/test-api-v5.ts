@@ -74,155 +74,195 @@ async function run(): Promise<void> {
     assert.equal(verifyPubSettingsData.settings.contactEmail, 'hello@northbound.pk');
     console.log('✓ GET /api/settings & GET/PUT /api/admin/settings persist company & bank details');
 
-    // 2. Expenses CRUD
-    const createExpRes = await fetch(`${baseUrl}/admin/expenses`, {
-      method: 'POST',
-      headers: authHeaders,
-      body: JSON.stringify({
-        tripId: 'hunza-autumn',
-        category: 'Transport',
-        amount: 12000,
-        date: '2026-11-20',
-        paymentMethod: 'Cash',
-        isPaid: false,
-        description: 'Extra jeep shuttle for Attabad',
-        vendorOrRecipient: 'Hunza Jeeps'
-      })
-    });
-    assert.equal(createExpRes.status, 201);
-    const createdExp = (await createExpRes.json()) as { expense: { id: string; isPaid: boolean } };
-    assert.equal(createdExp.expense.isPaid, false);
-
-    const listExpRes = await fetch(`${baseUrl}/admin/expenses?tripId=hunza-autumn`, {
+    // 2. Finance Routes Disabled (404)
+    const finOverviewRes = await fetch(`${baseUrl}/admin/finance/overview`, {
       headers: { Authorization: `Bearer ${token}` }
     });
-    assert.equal(listExpRes.status, 200);
-    const listExpData = (await listExpRes.json()) as { expenses: Array<{ id: string }> };
-    assert.ok(listExpData.expenses.some((e) => e.id === createdExp.expense.id));
-
-    const updateExpRes = await fetch(`${baseUrl}/admin/expenses/${createdExp.expense.id}`, {
-      method: 'PUT',
-      headers: authHeaders,
-      body: JSON.stringify({ isPaid: true })
-    });
-    assert.equal(updateExpRes.status, 200);
-    const updatedExp = (await updateExpRes.json()) as { expense: { isPaid: boolean } };
-    assert.equal(updatedExp.expense.isPaid, true);
-
-    const deleteExpRes = await fetch(`${baseUrl}/admin/expenses/${createdExp.expense.id}`, {
-      method: 'DELETE',
+    assert.equal(finOverviewRes.status, 404);
+    const finExpRes = await fetch(`${baseUrl}/admin/expenses`, {
       headers: { Authorization: `Bearer ${token}` }
     });
-    assert.equal(deleteExpRes.status, 200);
-    console.log('✓ Expenses CRUD (POST, GET, PUT isPaid toggle, DELETE)');
-
-    // 3. Payment Transactions & Overpayment guard
-    // bkg-102 (skardu-winter) has totalBookingAmount=98000, amountReceived=40000 -> remaining=58000
-    const overpayRes = await fetch(`${baseUrl}/admin/finance/transactions`, {
-      method: 'POST',
-      headers: authHeaders,
-      body: JSON.stringify({
-        bookingId: 'bkg-102',
-        amount: 70000,
-        paymentMethod: 'Bank Transfer'
-      })
-    });
-    assert.equal(overpayRes.status, 400);
-
-    const payRes = await fetch(`${baseUrl}/admin/finance/transactions`, {
-      method: 'POST',
-      headers: authHeaders,
-      body: JSON.stringify({
-        bookingId: 'bkg-102',
-        amount: 30000,
-        paymentDate: '2026-11-21',
-        paymentMethod: 'Bank Transfer',
-        referenceNumber: 'IBFT-555'
-      })
-    });
-    assert.equal(payRes.status, 201);
-    const payData = (await payRes.json()) as {
-      transaction: { id: string; amount: number };
-      booking: { payment: { amountReceived: number } };
-    };
-    assert.equal(payData.booking.payment.amountReceived, 70000);
-
-    const tripDetailRes = await fetch(`${baseUrl}/admin/finance/trips/skardu-winter`, {
+    assert.equal(finExpRes.status, 404);
+    const finRefRes = await fetch(`${baseUrl}/admin/refunds`, {
       headers: { Authorization: `Bearer ${token}` }
     });
-    assert.equal(tripDetailRes.status, 200);
-    const tripDetail = (await tripDetailRes.json()) as {
-      profitLoss: { totalCollected: number; outstandingBalance: number };
-    };
-    assert.equal(tripDetail.profitLoss.totalCollected, 70000);
-    assert.equal(tripDetail.profitLoss.outstandingBalance, 28000);
-    console.log('✓ Payment transactions reject overpayment (400), record partial payment, and update P&L');
+    assert.equal(finRefRes.status, 404);
+    console.log('✓ Finance endpoints return 404 (disabled)');
 
-    // 4. Refunds & Exceeding Paid guard
-    const overRefundRes = await fetch(`${baseUrl}/admin/refunds`, {
-      method: 'POST',
-      headers: authHeaders,
-      body: JSON.stringify({
-        bookingId: 'bkg-102',
-        amount: 90000,
-        reason: 'Too high'
-      })
-    });
-    assert.equal(overRefundRes.status, 400);
-
-    const refundRes = await fetch(`${baseUrl}/admin/refunds`, {
-      method: 'POST',
-      headers: authHeaders,
-      body: JSON.stringify({
-        bookingId: 'bkg-102',
-        amount: 10000,
-        reason: 'Partial discount refund',
-        date: '2026-11-22',
-        paymentMethod: 'Bank Transfer',
-        status: 'Completed'
-      })
-    });
-    assert.equal(refundRes.status, 201);
-    const refundData = (await refundRes.json()) as {
-      refund: { id: string };
-      booking: { payment: { amountReceived: number } };
-    };
-    assert.equal(refundData.booking.payment.amountReceived, 60000);
-
-    const delRefundRes = await fetch(`${baseUrl}/admin/refunds/${refundData.refund.id}`, {
-      method: 'DELETE',
-      headers: { Authorization: `Bearer ${token}` }
-    });
-    assert.equal(delRefundRes.status, 200);
-
-    const delTxRes = await fetch(`${baseUrl}/admin/finance/transactions/${payData.transaction.id}`, {
-      method: 'DELETE',
-      headers: { Authorization: `Bearer ${token}` }
-    });
-    assert.equal(delTxRes.status, 200);
-    console.log('✓ Refunds guard against exceeding paid amount (400), update balance, and delete cleanly');
-
-    // 5. Finance Overview & Trip Reconciliation
-    const overviewRes = await fetch(`${baseUrl}/admin/finance/overview`, {
-      headers: { Authorization: `Bearer ${token}` }
-    });
-    assert.equal(overviewRes.status, 200);
-    const overviewData = (await overviewRes.json()) as {
-      overview: { totalPaymentsCollected: number; monthlyBreakdown: unknown[] };
-      tripProfitLoss: Array<{ tripId: string }>;
-    };
-    assert.ok(overviewData.overview.totalPaymentsCollected > 0);
-    assert.ok(overviewData.overview.monthlyBreakdown.length > 0);
-    assert.ok(overviewData.tripProfitLoss.length >= 4);
-
-    const reconcileRes = await fetch(`${baseUrl}/admin/finance/trips/hunza-autumn/reconcile`, {
+    // 3. Registration Edit, Excel (.xlsx) & UTF-8 BOM CSV Export, and Delete
+    const editRes = await fetch(`${baseUrl}/admin/bookings/bkg-102`, {
       method: 'PATCH',
-      headers: authHeaders
+      headers: authHeaders,
+      body: JSON.stringify({
+        customerName: 'Hamza Tariq Updated',
+        numberOfParticipants: 2,
+        paymentReference: 'IBFT-EDIT-99',
+        customAnswers: [
+          { fieldId: 'cf-test', label: 'Shirt Size', fieldType: 'short_text', value: 'Large' }
+        ]
+      })
     });
-    assert.equal(reconcileRes.status, 200);
-    const reconcileData = (await reconcileRes.json()) as { isFinanciallyReconciled: boolean };
-    assert.equal(reconcileData.isFinanciallyReconciled, true);
-    console.log('✓ Finance overview, monthly breakdown, and trip reconciliation verified');
+    assert.equal(editRes.status, 200);
+    const editData = (await editRes.json()) as {
+      booking: { customerName: string; numberOfParticipants: number; totalBookingAmount: number; paymentReference?: string };
+    };
+    assert.equal(editData.booking.customerName, 'Hamza Tariq Updated');
+    assert.equal(editData.booking.numberOfParticipants, 2);
+    assert.equal(editData.booking.totalBookingAmount, 196000);
+    assert.equal(editData.booking.paymentReference, 'IBFT-EDIT-99');
+
+    const xlsxAllRes = await fetch(`${baseUrl}/admin/bookings/export.xlsx?tripId=skardu-winter`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    assert.equal(xlsxAllRes.status, 200);
+    assert.ok(
+      xlsxAllRes.headers
+        .get('content-type')
+        ?.includes('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    );
+    const xlsxBuf = Buffer.from(await xlsxAllRes.arrayBuffer());
+    assert.equal(xlsxBuf[0], 0x50); // 'P'
+    assert.equal(xlsxBuf[1], 0x4b); // 'K' (ZIP header for .xlsx)
+
+    const tripXlsxRes = await fetch(`${baseUrl}/admin/trips/skardu-winter/responses.xlsx`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    assert.equal(tripXlsxRes.status, 200);
+    const tripXlsxBuf = Buffer.from(await tripXlsxRes.arrayBuffer());
+    assert.equal(tripXlsxBuf[0], 0x50);
+    assert.equal(tripXlsxBuf[1], 0x4b);
+
+    const csvRes = await fetch(`${baseUrl}/admin/trips/skardu-winter/manifest.csv?status=All`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    assert.equal(csvRes.status, 200);
+    const csvBuf = Buffer.from(await csvRes.arrayBuffer());
+    assert.equal(csvBuf[0], 0xef);
+    assert.equal(csvBuf[1], 0xbb);
+    assert.equal(csvBuf[2], 0xbf);
+    const csvText = csvBuf.toString('utf8');
+    assert.ok(csvText.includes('Payment Ref'));
+    assert.ok(csvText.includes('Receipt Uploaded'));
+
+    // Delete a disposable booking
+    const createDisposableRes = await fetch(`${baseUrl}/bookings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        tripId: 'skardu-winter',
+        customerName: 'Disposable Traveler',
+        phoneNumber: '+923009998877',
+        email: 'disposable@example.com',
+        numberOfParticipants: 1
+      })
+    });
+    assert.equal(createDisposableRes.status, 201);
+    const { booking: disposableBooking } = (await createDisposableRes.json()) as {
+      booking: { id: string };
+    };
+    const delBookingRes = await fetch(`${baseUrl}/admin/bookings/${disposableBooking.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    assert.equal(delBookingRes.status, 200);
+    const afterDelRes = await fetch(`${baseUrl}/admin/bookings/${disposableBooking.id}`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    assert.equal(afterDelRes.status, 404);
+    console.log('✓ Registration edit, Excel (.xlsx) & BOM CSV export, and delete verified');
+
+    // 4. Registration Open/Closed Toggle, Seat Cap Enforcement, and Force-Delete Trip
+    const capTripRes = await fetch(`${baseUrl}/admin/trips`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        title: 'Capped Test Expedition',
+        destination: 'Naltar',
+        departureDate: '2027-08-01',
+        returnDate: '2027-08-04',
+        pricePerPerson: 50000,
+        totalSeats: 2,
+        registrationOpen: true,
+        image: '/photos/hunza-autumn.jpg',
+        description: 'Capped test trip.',
+        status: 'Published'
+      })
+    });
+    assert.equal(capTripRes.status, 201);
+    const { trip: capTrip } = (await capTripRes.json()) as {
+      trip: { id: string; unlimitedCapacity: boolean; spotsLeft: number | null; registrationOpen: boolean };
+    };
+    assert.equal(capTrip.unlimitedCapacity, false);
+    assert.equal(capTrip.spotsLeft, 2);
+    assert.equal(capTrip.registrationOpen, true);
+
+    // Pause registration
+    const closeRegRes = await fetch(`${baseUrl}/admin/trips/${capTrip.id}/registration`, {
+      method: 'PATCH',
+      headers: authHeaders,
+      body: JSON.stringify({ registrationOpen: false })
+    });
+    assert.equal(closeRegRes.status, 200);
+    const closedAttemptRes = await fetch(`${baseUrl}/bookings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        tripId: capTrip.id,
+        customerName: 'Blocked User',
+        phoneNumber: '+923001112233',
+        email: 'blocked@example.com',
+        numberOfParticipants: 1
+      })
+    });
+    assert.equal(closedAttemptRes.status, 400);
+
+    // Reopen registration, book 2 seats, then verify 3rd seat returns 409
+    await fetch(`${baseUrl}/admin/trips/${capTrip.id}/registration`, {
+      method: 'PATCH',
+      headers: authHeaders,
+      body: JSON.stringify({ registrationOpen: true })
+    });
+    const bookTwoRes = await fetch(`${baseUrl}/bookings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        tripId: capTrip.id,
+        customerName: 'Seat Filler',
+        phoneNumber: '+923004445566',
+        email: 'filler@example.com',
+        numberOfParticipants: 2
+      })
+    });
+    assert.equal(bookTwoRes.status, 201);
+    const bookTwoData = (await bookTwoRes.json()) as { tripSpotsLeft: number | null };
+    assert.equal(bookTwoData.tripSpotsLeft, 0);
+
+    const overCapRes = await fetch(`${baseUrl}/bookings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        tripId: capTrip.id,
+        customerName: 'Extra User',
+        phoneNumber: '+923007778899',
+        email: 'extra@example.com',
+        numberOfParticipants: 1
+      })
+    });
+    assert.equal(overCapRes.status, 409);
+
+    // Normal delete blocked (409), force=true deletes trip & its registrations cleanly
+    const normalDelTripRes = await fetch(`${baseUrl}/admin/trips/${capTrip.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    assert.equal(normalDelTripRes.status, 409);
+
+    const forceDelTripRes = await fetch(`${baseUrl}/admin/trips/${capTrip.id}?force=true`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    assert.equal(forceDelTripRes.status, 200);
+    console.log('✓ Registration open/closed toggle, seat cap (409), and force-delete trip verified');
 
     // 6. Track My Booking (PII protection & WhatsApp link unlock)
     await fetch(`${baseUrl}/admin/trips/hunza-autumn`, {

@@ -76,9 +76,14 @@
 - `GET /api/admin/trips` — List all trips (`Draft`, `Published`, `Completed`) with live `bookedSeats` & `spotsLeft`.
 - `POST /api/admin/trips` — Create a new expedition (including `customFields` questionnaire schema).
 - `PUT /api/admin/trips/:id` — Update trip details, pricing, capacity, status, `whatsappGroupLink`, or `customFields`.
-- `PATCH /api/admin/trips/:id/status` — Quick Publish / Unpublish / Mark Completed toggle.
-- `DELETE /api/admin/trips/:id` — Delete trip (blocked with `409` if active bookings exist).
-- `GET /api/admin/trips/:id/manifest.csv` — 1-click Passenger Manifest CSV export (name, phone, email, seats, special requests, dynamic `customFields` columns).
+- `PATCH /api/admin/trips/:id/status` — Quick Publish / Unpublish / Archive / Mark Completed toggle.
+- `PATCH /api/admin/trips/:id/registration` — Toggle `registrationOpen` (Google-Form-style accepting responses switch).
+- `DELETE /api/admin/trips/:id` — Delete trip (blocked with `409` if active bookings exist unless `?force=true` is passed).
+- `GET /api/admin/trips/:id/responses.xlsx` — Export single-trip registrations and all custom form answers as a styled Excel (`.xlsx`) workbook.
+- `GET /api/admin/trips/:id/manifest.csv` — UTF-8 BOM Passenger Manifest CSV export (`?status=All|Pending|Confirmed|Rejected`).
+- `GET /api/admin/bookings/export.xlsx` — Export filtered registrations across one or all trips as a styled Excel (`.xlsx`) workbook.
+- `PATCH /api/admin/bookings/:id` — Edit registration details and custom form answers.
+- `DELETE /api/admin/bookings/:id` — Permanently delete a registration row and clean up its uploaded media files.
 
 ### Phase 3 (V3) — Payment Verification, Automated Emails & WhatsApp Handoff `[LIVE - V3]`
 - `POST /api/bookings/:bookingReference/payment-proof` — Public endpoint for customer to upload IBFT receipt image/PDF (`<= 5MB`, base64 JSON) and/or transaction reference ID.
@@ -94,12 +99,7 @@
 - `GET /api/admin/customers/broadcast.csv` — Export filtered WhatsApp Broadcast contact list CSV.
 - `POST /api/admin/campaigns/trip-launch` — Send New Trip Launch announcement email to opted-in travelers.
 
-### Phase 5 (V5) — Per-Trip Finance, P&L & Company Settings `[LIVE - V5]`
+### Phase 5 (V5) — Company Settings *(Finance endpoints disabled)* `[LIVE - V5]`
 - `GET /api/settings` — Public company contact info, introduction, and social links (used by `Footer.tsx`).
 - `GET /api/admin/settings` & `PUT /api/admin/settings` — Editable company contact info, social links, and IBFT/bank details (used in V3 emails).
-- `GET /api/admin/finance/overview` — Consolidated overview metrics, monthly breakdown, per-trip P&L array, transactions, expenses, and refunds.
-- `GET /api/admin/finance/trips/:id` — Isolated per-trip P&L statement, bookings, transactions, expenses, and refunds.
-- `PATCH /api/admin/finance/trips/:id/reconcile` — Toggle trip financial reconciliation status.
-- `GET / POST /api/admin/finance/transactions` & `DELETE /api/admin/finance/transactions/:id` — Customer payment ledger (blocks overpayment `400`).
-- `GET / POST / PUT / DELETE /api/admin/expenses` — Trip-linked and overhead expenses.
-- `GET / POST / DELETE /api/admin/refunds` — Customer refund registry (blocks refunds exceeding paid amount `400`).
+- **Disabled:** `/api/admin/finance/*`, `/api/admin/expenses/*`, and `/api/admin/refunds/*` are unmounted and return `404` while the underlying DB tables remain dormant.

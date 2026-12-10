@@ -49,6 +49,9 @@ export const TripDetailModal: React.FC<TripDetailModalProps> = ({
   const included = trip.included || [];
   const excluded = trip.excluded || [];
   const policies = trip.policies || [];
+  const isClosed = trip.registrationOpen === false;
+  const isSoldOut = !trip.unlimitedCapacity && (trip.spotsLeft ?? 0) <= 0;
+  const canRegister = !isClosed && !isSoldOut;
 
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 md:p-6 bg-black/70 backdrop-blur-sm overflow-hidden font-poppins">
@@ -118,10 +121,18 @@ export const TripDetailModal: React.FC<TripDetailModalProps> = ({
               </div>
             </div>
             <div className="flex items-center space-x-2">
-              <InfinityIcon className="w-4 h-4 text-emerald-700" />
+              <InfinityIcon className={`w-4 h-4 ${canRegister ? 'text-emerald-700' : 'text-amber-700'}`} />
               <div>
                 <span className="text-slate-400 block text-[10px] uppercase">Registration</span>
-                <span className="font-semibold text-emerald-700">Open (Unlimited)</span>
+                <span className={`font-semibold ${canRegister ? 'text-emerald-700' : 'text-amber-700'}`}>
+                  {isClosed
+                    ? 'Closed'
+                    : isSoldOut
+                    ? 'Sold Out'
+                    : !trip.unlimitedCapacity && trip.spotsLeft !== null
+                    ? `${trip.spotsLeft} seats left`
+                    : 'Open (Unlimited)'}
+                </span>
               </div>
             </div>
           </div>
@@ -261,11 +272,12 @@ export const TripDetailModal: React.FC<TripDetailModalProps> = ({
 
           <button
             type="button"
+            disabled={!canRegister}
             onClick={() => onRegister(trip)}
-            className="inline-flex items-center space-x-2 bg-[#0F162A] hover:bg-[#1E293B] text-white text-sm font-semibold px-7 py-3 rounded-xl shadow-md transition-all active:scale-95"
+            className="inline-flex items-center space-x-2 bg-[#0F162A] hover:bg-[#1E293B] text-white text-sm font-semibold px-7 py-3 rounded-xl shadow-md transition-all active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            <span>Register</span>
-            <ArrowRight className="w-4 h-4" />
+            <span>{isClosed ? 'Registration Closed' : isSoldOut ? 'Sold Out' : 'Register'}</span>
+            {canRegister && <ArrowRight className="w-4 h-4" />}
           </button>
         </div>
       </div>

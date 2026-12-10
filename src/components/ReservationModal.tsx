@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
 import { api, notifyTripsRefresh, type FileUploadPayload } from '../services/api';
+import { fileToOptimizedDataUrl } from '../utils/imageUtils';
 import { Booking, CustomAnswer } from '../types/booking';
 import { Trip } from '../types/trip';
 
@@ -23,10 +24,28 @@ interface ReservationModalProps {
   trip: Trip | null;
 }
 
-function readFileAsUploadPayload(file: File): Promise<FileUploadPayload> {
+const MAX_BINARY_BYTES = 2.5 * 1024 * 1024;
+const MAX_TOTAL_BASE64_CHARS = 3.6 * 1024 * 1024;
+
+async function readFileAsUploadPayload(file: File): Promise<FileUploadPayload> {
+  const mime = (file.type || '').toLowerCase();
+  if (mime === 'image/jpeg' || mime === 'image/jpg' || mime === 'image/png' || mime === 'image/webp') {
+    const compressedDataUrl = await fileToOptimizedDataUrl(file, 1600, 0.82);
+    const base64Part = compressedDataUrl.includes(',') ? compressedDataUrl.split(',')[1] : compressedDataUrl;
+    const approxBytes = Math.ceil((base64Part.length * 3) / 4);
+    if (approxBytes > MAX_BINARY_BYTES) {
+      throw new Error('Compressed image is still too large. Please choose an image under 2.5 MB.');
+    }
+    return {
+      fileName: file.name.replace(/\.[^.]+$/, '') + '.jpg',
+      mimeType: 'image/jpeg',
+      fileBase64: compressedDataUrl
+    };
+  }
+
   return new Promise((resolve, reject) => {
-    if (file.size > 5 * 1024 * 1024) {
-      reject(new Error('File size must be 5 MB or less.'));
+    if (file.size > MAX_BINARY_BYTES) {
+      reject(new Error('PDF file size must be 2.5 MB or less.'));
       return;
     }
     const reader = new FileReader();
@@ -112,6 +131,12 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
   const totalAmount = pricePerPerson * guestsCount;
   const receiptEnabled = activeTrip.receiptUploadEnabled !== false;
   const receiptRequired = receiptEnabled && Boolean(activeTrip.receiptUploadRequired);
+  const isClosed = activeTrip.registrationOpen === false;
+  const isSoldOut = !activeTrip.unlimitedCapacity && (activeTrip.spotsLeft ?? 0) <= 0;
+  const maxParticipants =
+    !activeTrip.unlimitedCapacity && activeTrip.spotsLeft !== null
+      ? Math.max(1, Math.min(12, activeTrip.spotsLeft))
+      : 12;
 
   const handleCustomAnswerChange = (
     fieldId: string,
@@ -202,6 +227,14 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
 
     if (receiptRequired && !initialReceiptFile) {
       setValidationError('Please upload your payment receipt before submitting.');
+      return;
+    }
+
+    const totalBase64Len =
+      (initialReceiptFile?.fileBase64.length || 0) +
+      Object.values(fileUploads).reduce((sum, f) => sum + (f.fileBase64?.length || 0), 0);
+    if (totalBase64Len > MAX_TOTAL_BASE64_CHARS) {
+      setValidationError('Combined uploaded files exceed 3.5 MB. Please attach smaller files and try again.');
       return;
     }
 
@@ -425,13 +458,49 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
                 <div className="flex items-center space-x-2 text-xs text-slate-500 mt-0.5">
                   <span>{activeTrip.dates}</span>
                   <span>·</span>
-                  <span className="font-semibold text-emerald-700">Open Registration</span>
+                  <span
+                    className={`font-semibold ${
+                      isClosed ? 'text-amber-700' : isSoldOut ? 'text-rose-700' : 'text-emerald-700'
+                    }`}
+                  >
+                    {isClosed
+                      ? 'Registration Closed'
+                      : isSoldOut
+                      ? 'Sold Out'
+                      : !activeTrip.unlimitedCapacity && activeTrip.spotsLeft !== null
+                      ? `${activeTrip.spotsLeft} seats left`
+                      : 'Open Registration'}
+                  </span>
                 </div>
                 <div className="font-volkhov font-bold text-sm text-[#0F162A] mt-0.5">
                   {activeTrip.formattedPrice || `PKR ${pricePerPerson.toLocaleString()}`} / person
                 </div>
               </div>
             </div>
+
+            {isClosed || isSoldOut ? (
+              <div className="py-8 text-center space-y-4">
+                <div className="w-12 h-12 rounded-2xl bg-amber-50 text-amber-700 flex items-center justify-center mx-auto">
+                  <AlertCircle className="w-6 h-6" />
+                </div>
+                <h4 className="font-volkhov font-bold text-xl text-[#0F162A]">
+                  {isClosed ? 'Registration is Currently Closed' : 'This Expedition is Full'}
+                </h4>
+                <p className="text-xs sm:text-sm text-slate-600 max-w-sm mx-auto">
+                  {isClosed
+                    ? 'The organizer has paused new responses for this trip. Please check back later or subscribe below for future departures.'
+                    : 'All available seats for this departure have been reserved.'}
+                </p>
+                <button
+                  type="button"
+                  onClick={handleClose}
+                  className="bg-[#0F162A] hover:bg-[#1E293B] text-white font-medium py-2.5 px-6 rounded-xl text-xs sm:text-sm"
+                >
+                  Close
+                </button>
+              </div>
+            ) : (
+            <>
 
             {/* Validation Error Banner */}
             {validationError && (
@@ -506,7 +575,7 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
                     onChange={(e) => setGuestsCount(Number(e.target.value))}
                     className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-xs sm:text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-[#0F162A]/40 bg-white"
                   >
-                    {Array.from({ length: 12 }).map((_, i) => (
+                    {Array.from({ length: maxParticipants }).map((_, i) => (
                       <option key={i + 1} value={i + 1}>
                         {i + 1} {i === 0 ? 'Participant' : 'Participants'}
                       </option>
@@ -815,6 +884,8 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
                 )}
               </button>
             </form>
+            </>
+            )}
           </div>
         )}
       </div>

@@ -141,8 +141,14 @@ export const TripPreviewModal: React.FC<TripPreviewModalProps> = ({
             <div className="flex items-center space-x-2">
               <InfinityIcon className="w-4 h-4 text-emerald-700" />
               <div>
-                <span className="text-slate-400 block text-[10px] uppercase">Capacity</span>
-                <span className="font-semibold text-emerald-700">Unlimited (Open)</span>
+                <span className="text-slate-400 block text-[10px] uppercase">Registration</span>
+                <span className="font-semibold text-emerald-700">
+                  {trip.registrationOpen === false
+                    ? 'Closed'
+                    : trip.totalSeats && trip.totalSeats > 0
+                    ? `${trip.totalSeats} Seat Cap`
+                    : 'Open (Unlimited)'}
+                </span>
               </div>
             </div>
           </div>

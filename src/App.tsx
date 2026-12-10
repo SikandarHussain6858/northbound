@@ -7,7 +7,6 @@ import { PastTrips } from './components/PastTrips';
 import { Testimonials } from './components/Testimonials';
 import { Subscribe } from './components/Subscribe';
 import { Footer } from './components/Footer';
-import { VideoModal, AuthModal } from './components/Modals';
 import { TripDetailModal } from './components/TripDetailModal';
 import { ReservationModal } from './components/ReservationModal';
 import { TrackBookingModal } from './components/TrackBookingModal';
@@ -23,14 +22,10 @@ import { AdminBookingsView } from './components/admin/AdminBookingsView';
 import { AdminTripsView } from './components/admin/AdminTripsView';
 import { AdminPastTripsView } from './components/admin/AdminPastTripsView';
 import { AdminAudienceView } from './components/admin/AdminAudienceView';
-import { AdminFinanceView } from './components/admin/AdminFinanceView';
 import { AdminSettingsView } from './components/admin/AdminSettingsView';
 
 export const App: React.FC = () => {
   const [currentHash, setCurrentHash] = useState<string>(() => (typeof window !== 'undefined' ? window.location.hash : ''));
-  const [videoModalOpen, setVideoModalOpen] = useState(false);
-  const [authModalOpen, setAuthModalOpen] = useState(false);
-  const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
   const [selectedDestination, setSelectedDestination] = useState<{
     name: string;
     price: string;
@@ -96,7 +91,7 @@ export const App: React.FC = () => {
     if (matched) {
       setReservationTripId(matched.id);
       setReservationModalOpen(true);
-      const el = document.getElementById('destinations');
+      const el = document.getElementById('upcoming-trips');
       if (el) el.scrollIntoView({ behavior: 'smooth' });
     }
   }, [publicTrips, currentHash]);
@@ -115,8 +110,6 @@ export const App: React.FC = () => {
           <AdminPastTripsView />
         ) : currentHash.startsWith('#/admin/audience') ? (
           <AdminAudienceView />
-        ) : currentHash.startsWith('#/admin/finance') ? (
-          <AdminFinanceView />
         ) : currentHash.startsWith('#/admin/settings') ? (
           <AdminSettingsView />
         ) : (
@@ -138,7 +131,6 @@ export const App: React.FC = () => {
       <main>
         <Hero
           onFindOutMore={handleFindOutMore}
-          onPlayDemo={() => setVideoModalOpen(true)}
           onBookTrip={handleSelectTrip}
         />
 
@@ -163,19 +155,6 @@ export const App: React.FC = () => {
       <Footer onTrackBookingClick={() => setTrackModalOpen(true)} />
 
       <ScrollToTop />
-
-      {/* Interactive Modals */}
-      <VideoModal
-        isOpen={videoModalOpen}
-        onClose={() => setVideoModalOpen(false)}
-      />
-
-      <AuthModal
-        isOpen={authModalOpen}
-        mode={authMode}
-        onClose={() => setAuthModalOpen(false)}
-        onSwitchMode={(mode) => setAuthMode(mode)}
-      />
 
       {/* Public Trip Detail & Registration Flow */}
       <TripDetailModal

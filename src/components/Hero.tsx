@@ -1,10 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import { Play, CalendarDays, ArrowRight } from 'lucide-react';
+import { CalendarDays, ArrowRight } from 'lucide-react';
 import { usePublicTrips } from '../services/api';
 
 interface HeroProps {
   onFindOutMore?: () => void;
-  onPlayDemo?: () => void;
   onBookTrip?: (name: string, price: string) => void;
 }
 
@@ -35,7 +34,7 @@ const AMBIENT_HERO_PHOTOS = [
   }
 ];
 
-export const Hero: React.FC<HeroProps> = ({ onFindOutMore, onPlayDemo, onBookTrip }) => {
+export const Hero: React.FC<HeroProps> = ({ onFindOutMore, onBookTrip }) => {
   const { trips } = usePublicTrips();
   const [activeIndex, setActiveIndex] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
@@ -107,17 +106,6 @@ export const Hero: React.FC<HeroProps> = ({ onFindOutMore, onPlayDemo, onBookTri
             >
               See upcoming trips
             </button>
-
-            <button
-              type="button"
-              onClick={onPlayDemo}
-              className="group inline-flex items-center gap-3 text-sm sm:text-base font-medium text-white/90 hover:text-white transition-colors"
-            >
-              <span className="flex h-11 w-11 items-center justify-center rounded-full border border-white/40 bg-white/10 backdrop-blur-sm transition-transform group-hover:scale-105">
-                <Play className="h-4 w-4 fill-white translate-x-[1px]" />
-              </span>
-              <span>Watch expedition film</span>
-            </button>
           </div>
         </div>
 
@@ -174,10 +162,26 @@ export const Hero: React.FC<HeroProps> = ({ onFindOutMore, onPlayDemo, onBookTri
                         </span>
                         <span
                           className={`text-[11px] font-semibold shrink-0 ${
-                            isSelected ? 'text-emerald-700' : 'text-emerald-300'
+                            trip.registrationOpen === false
+                              ? isSelected
+                                ? 'text-amber-700'
+                                : 'text-amber-300'
+                              : !trip.unlimitedCapacity && (trip.spotsLeft ?? 0) <= 0
+                              ? isSelected
+                                ? 'text-rose-700'
+                                : 'text-rose-300'
+                              : isSelected
+                              ? 'text-emerald-700'
+                              : 'text-emerald-300'
                           }`}
                         >
-                          {trip.spotsLeft} left
+                          {trip.registrationOpen === false
+                            ? 'Closed'
+                            : !trip.unlimitedCapacity && (trip.spotsLeft ?? 0) <= 0
+                            ? 'Sold out'
+                            : !trip.unlimitedCapacity && trip.spotsLeft !== null
+                            ? `${trip.spotsLeft} left`
+                            : 'Open'}
                         </span>
                       </div>
                       <div

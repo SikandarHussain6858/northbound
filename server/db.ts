@@ -425,6 +425,9 @@ export async function initDatabase(dbPath?: string): Promise<AppDatabase> {
   if (!tripCols.includes('active_form_version_number')) {
     await db.run('ALTER TABLE trips ADD COLUMN active_form_version_number INTEGER NOT NULL DEFAULT 1');
   }
+  if (!tripCols.includes('registration_open')) {
+    await db.run('ALTER TABLE trips ADD COLUMN registration_open INTEGER NOT NULL DEFAULT 1');
+  }
 
   const bookingCols = (await db.all<{ name: string }>('PRAGMA table_info(bookings)')).map((c) => c.name);
   if (!bookingCols.includes('payment_receipt_url')) {

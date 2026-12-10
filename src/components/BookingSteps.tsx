@@ -5,23 +5,23 @@ export const BookingSteps: React.FC = () => {
   const steps = [
     {
       id: 1,
-      title: 'Pick your departure & reserve seats',
+      title: 'Pick your departure & fill the registration form',
       description:
-        'Choose a live trip, fill in your CNIC and pickup point in Islamabad, and get an instant NB-YYYY-XXXX booking reference.',
+        'Choose an open trip, complete the trip registration form, and receive an instant NB-YYYY-XXXX booking reference.',
       icon: CalendarCheck
     },
     {
       id: 2,
-      title: 'Transfer via IBFT & upload receipt',
+      title: 'Complete payment & upload receipt (if required)',
       description:
-        'Send your deposit using the bank details in your confirmation email and upload the receipt screenshot right on the confirmation screen.',
+        'Follow the trip payment instructions and attach your transfer receipt right inside the form or on the confirmation screen.',
       icon: Receipt
     },
     {
       id: 3,
       title: 'Get your Boarding Pass & WhatsApp group',
       description:
-        'Once verified, your Digital Boarding Pass and trip WhatsApp group link unlock automatically in Track Booking.',
+        'Once verified by our team, your Boarding Pass PDF is emailed and your trip WhatsApp group link unlocks in Track Booking.',
       icon: Ticket
     }
   ];

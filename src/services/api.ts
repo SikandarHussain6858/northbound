@@ -9,24 +9,12 @@ import type {
 } from '../types/booking';
 import type { AdminUser, AuthSession } from '../types/auth';
 import { DEFAULT_COMPANY_SETTINGS, type CompanySettings } from '../types/settings';
-import type {
-  Expense,
-  FinanceOverviewStats,
-  PaymentTransaction,
-  Refund,
-  TripProfitLoss
-} from '../types/finance';
 
 export const SESSION_STORAGE_KEY = 'northbound_admin_session_v1';
 export const TRIPS_REFRESH_EVENT = 'northbound-trips-refresh';
 export const PAST_TRIPS_REFRESH_EVENT = 'northbound-past-trips-refresh';
 export const SETTINGS_REFRESH_EVENT = 'northbound-settings-refresh';
-export const FINANCE_REFRESH_EVENT = 'northbound-finance-refresh';
 export const AUTH_EXPIRED_EVENT = 'northbound-auth-expired';
-
-export function notifyFinanceRefresh(): void {
-  window.dispatchEvent(new Event(FINANCE_REFRESH_EVENT));
-}
 
 export class ApiError extends Error {
   status: number;
@@ -138,8 +126,8 @@ export const api = {
 
   async createBooking(
     payload: CreateBookingPayload
-  ): Promise<{ booking: Booking; tripSpotsLeft: number }> {
-    return request<{ booking: Booking; tripSpotsLeft: number }>('/bookings', {
+  ): Promise<{ booking: Booking; tripSpotsLeft: number | null }> {
+    return request<{ booking: Booking; tripSpotsLeft: number | null }>('/bookings', {
       method: 'POST',
       body: JSON.stringify(payload)
     });
@@ -237,18 +225,33 @@ export const api = {
     return data.trip;
   },
 
-  async deleteAdminTrip(id: string): Promise<void> {
+  async toggleTripRegistration(id: string, registrationOpen: boolean): Promise<Trip> {
+    const data = await request<{ trip: Trip }>(
+      `/admin/trips/${encodeURIComponent(id)}/registration`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ registrationOpen })
+      },
+      true
+    );
+    window.dispatchEvent(new Event(TRIPS_REFRESH_EVENT));
+    return data.trip;
+  },
+
+  async deleteAdminTrip(id: string, force = false): Promise<void> {
+    const qs = force ? '?force=true' : '';
     await request<{ deleted: boolean }>(
-      `/admin/trips/${encodeURIComponent(id)}`,
+      `/admin/trips/${encodeURIComponent(id)}${qs}`,
       { method: 'DELETE' },
       true
     );
     window.dispatchEvent(new Event(TRIPS_REFRESH_EVENT));
   },
 
-  async downloadTripManifestCsv(id: string): Promise<void> {
+  async downloadTripManifestCsv(id: string, status?: string): Promise<void> {
     const token = getStoredToken();
-    const response = await fetch(`/api/admin/trips/${encodeURIComponent(id)}/manifest.csv`, {
+    const qs = status ? `?status=${encodeURIComponent(status)}` : '';
+    const response = await fetch(`/api/admin/trips/${encodeURIComponent(id)}/manifest.csv${qs}`, {
       headers: token ? { Authorization: `Bearer ${token}` } : {}
     });
     if (!response.ok) {
@@ -500,116 +503,111 @@ export const api = {
     return data.settings;
   },
 
-  async getFinanceOverview(): Promise<{
-    overview: FinanceOverviewStats;
-    tripProfitLoss: TripProfitLoss[];
-    transactions: PaymentTransaction[];
-    expenses: Expense[];
-    refunds: Refund[];
-  }> {
-    return request('/admin/finance/overview', {}, true);
-  },
-
-  async getTripFinanceDetail(tripId: string): Promise<{
-    trip: Trip;
-    profitLoss: TripProfitLoss;
-    bookings: Booking[];
-    transactions: PaymentTransaction[];
-    expenses: Expense[];
-    refunds: Refund[];
-  }> {
-    return request(`/admin/finance/trips/${encodeURIComponent(tripId)}`, {}, true);
-  },
-
-  async toggleTripReconciliation(tripId: string): Promise<{ trip: Trip; isFinanciallyReconciled: boolean }> {
-    const data = await request<{ trip: Trip; isFinanciallyReconciled: boolean }>(
-      `/admin/finance/trips/${encodeURIComponent(tripId)}/reconcile`,
-      { method: 'PATCH' },
-      true
-    );
-    notifyFinanceRefresh();
-    return data;
-  },
-
-  async createPaymentTransaction(
-    payload: Omit<PaymentTransaction, 'id' | 'createdAt'>
-  ): Promise<{ transaction: PaymentTransaction; booking: Booking }> {
-    const data = await request<{ transaction: PaymentTransaction; booking: Booking }>(
-      '/admin/finance/transactions',
+  async updateAdminBooking(
+    id: string,
+    payload: {
+      customerName?: string;
+      phoneNumber?: string;
+      email?: string;
+      numberOfParticipants?: number;
+      specialRequests?: string;
+      paymentReference?: string;
+      customAnswers?: CustomAnswer[];
+      editNote?: string;
+    }
+  ): Promise<Booking> {
+    const data = await request<{ booking: Booking }>(
+      `/admin/bookings/${encodeURIComponent(id)}`,
       {
-        method: 'POST',
+        method: 'PATCH',
         body: JSON.stringify(payload)
       },
       true
     );
-    notifyFinanceRefresh();
-    return data;
+    return data.booking;
   },
 
-  async deletePaymentTransaction(id: string): Promise<void> {
+  async deleteAdminBooking(id: string): Promise<void> {
     await request<{ deleted: boolean }>(
-      `/admin/finance/transactions/${encodeURIComponent(id)}`,
+      `/admin/bookings/${encodeURIComponent(id)}`,
       { method: 'DELETE' },
       true
     );
-    notifyFinanceRefresh();
   },
 
-  async createExpense(payload: Partial<Expense>): Promise<Expense> {
-    const data = await request<{ expense: Expense }>(
-      '/admin/expenses',
+  async downloadRegistrationsExcel(filters?: {
+    tripId?: string;
+    status?: string;
+    search?: string;
+  }): Promise<void> {
+    const token = getStoredToken();
+    const params = new URLSearchParams();
+    if (filters?.status && filters.status !== 'All') params.set('status', filters.status);
+    if (filters?.tripId && filters.tripId !== 'All') params.set('tripId', filters.tripId);
+    if (filters?.search?.trim()) params.set('search', filters.search.trim());
+    const qs = params.toString();
+    const response = await fetch(`/api/admin/bookings/export.xlsx${qs ? `?${qs}` : ''}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {}
+    });
+    if (!response.ok) {
+      if (response.status === 401) {
+        window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
+      }
+      let message = 'Failed to export Excel workbook.';
+      try {
+        const errData = (await response.json()) as { error?: string };
+        if (errData.error) message = errData.error;
+      } catch {
+        // Ignore non-JSON error
+      }
+      throw new ApiError(response.status, message);
+    }
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    const scope =
+      filters?.tripId && filters.tripId !== 'All'
+        ? filters.tripId.replace(/[^A-Za-z0-9_-]/g, '_')
+        : 'all';
+    link.download = `northbound-registrations-${scope}.xlsx`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  },
+
+  async downloadTripResponsesExcel(tripId: string, status?: string): Promise<void> {
+    const token = getStoredToken();
+    const qs = status ? `?status=${encodeURIComponent(status)}` : '';
+    const response = await fetch(
+      `/api/admin/trips/${encodeURIComponent(tripId)}/responses.xlsx${qs}`,
       {
-        method: 'POST',
-        body: JSON.stringify(payload)
-      },
-      true
+        headers: token ? { Authorization: `Bearer ${token}` } : {}
+      }
     );
-    notifyFinanceRefresh();
-    return data.expense;
-  },
-
-  async updateExpense(id: string, payload: Partial<Expense>): Promise<Expense> {
-    const data = await request<{ expense: Expense }>(
-      `/admin/expenses/${encodeURIComponent(id)}`,
-      {
-        method: 'PUT',
-        body: JSON.stringify(payload)
-      },
-      true
-    );
-    notifyFinanceRefresh();
-    return data.expense;
-  },
-
-  async deleteExpense(id: string): Promise<void> {
-    await request<{ deleted: boolean }>(
-      `/admin/expenses/${encodeURIComponent(id)}`,
-      { method: 'DELETE' },
-      true
-    );
-    notifyFinanceRefresh();
-  },
-
-  async createRefund(payload: Omit<Refund, 'id' | 'createdAt'>): Promise<{ refund: Refund; booking: Booking }> {
-    const data = await request<{ refund: Refund; booking: Booking }>(
-      '/admin/refunds',
-      {
-        method: 'POST',
-        body: JSON.stringify(payload)
-      },
-      true
-    );
-    notifyFinanceRefresh();
-    return data;
-  },
-
-  async deleteRefund(id: string): Promise<void> {
-    await request<{ deleted: boolean }>(
-      `/admin/refunds/${encodeURIComponent(id)}`,
-      { method: 'DELETE' },
-      true
-    );
-    notifyFinanceRefresh();
+    if (!response.ok) {
+      if (response.status === 401) {
+        window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
+      }
+      let message = 'Failed to export trip responses Excel workbook.';
+      try {
+        const errData = (await response.json()) as { error?: string };
+        if (errData.error) message = errData.error;
+      } catch {
+        // Ignore non-JSON error
+      }
+      throw new ApiError(response.status, message);
+    }
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `responses-${tripId}.xlsx`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
   },
 
   async trackBooking(

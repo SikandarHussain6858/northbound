@@ -4,6 +4,7 @@ import type { AppDatabase, DbExecutor } from '../db.js';
 import { syncBookingToSheets } from '../services/sheetsSync.js';
 import { sendBookingEmail } from '../services/emailService.js';
 import { getOrCreateBoardingPassPdf } from '../services/boardingPassService.js';
+import { buildRegistrationsWorkbookBuffer } from '../services/excelExportService.js';
 import type {
   Booking,
   BookingFormSnapshot,
@@ -12,12 +13,14 @@ import type {
   CustomAnswer,
   PolicyAcknowledgement
 } from '../../src/types/booking.js';
-import type { TripCustomField } from '../../src/types/trip.js';
+import type { Trip, TripCustomField } from '../../src/types/trip.js';
 import {
   getLatestPublishedFormVersion,
   getLiveTripById,
   mapBookingRow,
-  type BookingRow
+  mapTripRow,
+  type BookingRow,
+  type TripRow
 } from '../mappers.js';
 import {
   createRequireAdminAuth,
@@ -76,8 +79,8 @@ function parseFileUploadPayload(
 
   const cleanBase64 = fileBase64.includes(',') ? fileBase64.split(',')[1] : fileBase64;
   const buffer = Buffer.from(cleanBase64, 'base64');
-  if (buffer.length === 0 || buffer.length > 5 * 1024 * 1024) {
-    throw new HttpError(400, `File for "${label}" must be between 1 byte and 5 MB.`);
+  if (buffer.length === 0 || buffer.length > 3 * 1024 * 1024) {
+    throw new HttpError(400, `File for "${label}" must be between 1 byte and 3 MB.`);
   }
 
   const safeName = fileName.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 120) || `file.${ext}`;
@@ -165,9 +168,10 @@ export function createPublicBookingsRouter(db: AppDatabase): Router {
         );
         if (existingByKey) {
           const existingBooking = await mapBookingRow(db, existingByKey);
+          const existingTrip = await getLiveTripById(db, existingByKey.trip_id);
           res.status(200).json({
             booking: existingBooking,
-            tripSpotsLeft: 999999,
+            tripSpotsLeft: existingTrip?.spotsLeft ?? null,
             deduplicated: true
           });
           return;
@@ -192,6 +196,20 @@ export function createPublicBookingsRouter(db: AppDatabase): Router {
         const trip = await getLiveTripById(tx, tripId);
         if (!trip || trip.status !== 'Published') {
           throw new HttpError(404, 'Selected expedition was not found or is no longer open.');
+        }
+        if (trip.registrationOpen === false) {
+          throw new HttpError(400, 'Registration for this expedition is currently closed.');
+        }
+        if (trip.totalSeats > 0) {
+          const remaining = Math.max(0, trip.totalSeats - trip.bookedSeats);
+          if (numberOfParticipants > remaining) {
+            throw new HttpError(
+              409,
+              remaining <= 0
+                ? 'This expedition is currently full.'
+                : `Only ${remaining} seat(s) remaining for this expedition.`
+            );
+          }
         }
 
         const publishedVersion = await getLatestPublishedFormVersion(tx, tripId);
@@ -501,6 +519,7 @@ export function createPublicBookingsRouter(db: AppDatabase): Router {
 
       const createdRow = await db.get<BookingRow>('SELECT * FROM bookings WHERE id = ?', bookingId);
       const booking = await mapBookingRow(db, createdRow!);
+      const updatedTrip = await getLiveTripById(db, trip.id);
       syncBookingToSheets('booking_created', booking);
       try {
         await sendBookingEmail(db, 'booking_pending', booking, trip);
@@ -510,7 +529,7 @@ export function createPublicBookingsRouter(db: AppDatabase): Router {
 
       res.status(201).json({
         booking,
-        tripSpotsLeft: 999999
+        tripSpotsLeft: updatedTrip?.spotsLeft ?? null
       });
     } catch (err) {
       if (err instanceof HttpError) {
@@ -561,8 +580,8 @@ export function createPublicBookingsRouter(db: AppDatabase): Router {
 
       const cleanBase64 = fileBase64.includes(',') ? fileBase64.split(',')[1] : fileBase64;
       const buffer = Buffer.from(cleanBase64, 'base64');
-      if (buffer.length === 0 || buffer.length > 5 * 1024 * 1024) {
-        res.status(400).json({ error: 'Receipt file must be between 1 byte and 5 MB.' });
+      if (buffer.length === 0 || buffer.length > 3 * 1024 * 1024) {
+        res.status(400).json({ error: 'Receipt file must be between 1 byte and 3 MB.' });
         return;
       }
 
@@ -767,35 +786,6 @@ async function approveBookingCore(
       existing.id
     );
 
-    const recordedRow = await tx.get<{ total: number }>(
-      'SELECT COALESCE(SUM(amount), 0) AS total FROM payment_transactions WHERE booking_id = ?',
-      existing.id
-    );
-    const remainingToRecord = existing.total_booking_amount - Number(recordedRow?.total ?? 0);
-    if (remainingToRecord > 0) {
-      await tx.run(
-        `
-        INSERT INTO payment_transactions (
-          id, booking_id, booking_reference, customer_name, trip_id, trip_title,
-          amount, payment_date, payment_method, reference_number, notes, recorded_by, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `,
-        `tx-${Date.now()}-${crypto.randomUUID().slice(0, 6)}`,
-        existing.id,
-        existing.booking_reference,
-        existing.customer_name,
-        existing.trip_id,
-        existing.trip_title,
-        remainingToRecord,
-        now.split('T')[0],
-        'Bank Transfer',
-        existing.payment_reference ?? null,
-        'Recorded automatically via Booking Approval',
-        actor,
-        now
-      );
-    }
-
     await tx.run(
       `
       INSERT INTO booking_audit_logs (booking_id, timestamp, action, actor, note)
@@ -913,6 +903,70 @@ export function createAdminBookingsRouter(db: AppDatabase): Router {
           cancelled: Number(countsRow?.cancelled ?? 0)
         }
       });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/export.xlsx', async (req, res, next) => {
+    try {
+      const statusFilter = typeof req.query.status === 'string' ? req.query.status : 'All';
+      const tripFilter = typeof req.query.tripId === 'string' ? req.query.tripId : 'All';
+      const search = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
+
+      const conditions: string[] = [];
+      const params: string[] = [];
+
+      if (statusFilter && statusFilter !== 'All') {
+        conditions.push('booking_status = ?');
+        params.push(statusFilter);
+      }
+      if (tripFilter && tripFilter !== 'All') {
+        conditions.push('trip_id = ?');
+        params.push(tripFilter);
+      }
+      if (search) {
+        conditions.push(
+          '(LOWER(customer_name) LIKE ? OR LOWER(phone_number) LIKE ? OR LOWER(booking_reference) LIKE ? OR LOWER(email) LIKE ?)'
+        );
+        const pattern = `%${search}%`;
+        params.push(pattern, pattern, pattern, pattern);
+      }
+
+      const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+      const rows = await db.all<BookingRow>(
+        `SELECT * FROM bookings ${whereClause} ORDER BY booking_date DESC, created_at DESC`,
+        ...params
+      );
+      const bookings = await Promise.all(rows.map((row) => mapBookingRow(db, row)));
+
+      const tripRows =
+        tripFilter && tripFilter !== 'All'
+          ? await db.all<TripRow>('SELECT * FROM trips WHERE id = ?', tripFilter)
+          : await db.all<TripRow>('SELECT * FROM trips');
+      const tripsById = new Map<string, Trip>();
+      for (const tr of tripRows) {
+        tripsById.set(tr.id, mapTripRow(tr));
+      }
+
+      const selectedTrip = tripFilter && tripFilter !== 'All' ? tripsById.get(tripFilter) : undefined;
+      const sheetTitle = selectedTrip ? selectedTrip.title : 'All Registrations';
+      const buffer = await buildRegistrationsWorkbookBuffer(bookings, tripsById, sheetTitle);
+      const dateStamp = new Date().toISOString().split('T')[0];
+      const safeScope =
+        tripFilter && tripFilter !== 'All'
+          ? tripFilter.replace(/[^A-Za-z0-9_-]/g, '_')
+          : 'all';
+
+      res.setHeader(
+        'Content-Type',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      );
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="northbound-registrations-${safeScope}-${dateStamp}.xlsx"`
+      );
+      res.send(buffer);
     } catch (err) {
       next(err);
     }
@@ -1216,6 +1270,219 @@ export function createAdminBookingsRouter(db: AppDatabase): Router {
       const result = await sendBookingEmail(db, template, booking, trip);
       res.json({ ok: true, template, ...result });
     } catch (err) {
+      next(err);
+    }
+  });
+
+  router.patch('/:id', async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+      const body = req.body ?? {};
+      const actor = req.adminUser?.name || req.adminUser?.email || 'Admin';
+
+      const updatedId = await db.transaction(async (tx) => {
+        const existing = await tx.get<BookingRow>('SELECT * FROM bookings WHERE id = ?', id);
+        if (!existing) {
+          throw new HttpError(404, 'Booking not found.');
+        }
+
+        const customerName =
+          typeof body.customerName === 'string' ? body.customerName.trim() : existing.customer_name;
+        const phoneNumber =
+          typeof body.phoneNumber === 'string' ? body.phoneNumber.trim() : existing.phone_number;
+        const email = typeof body.email === 'string' ? body.email.trim() : existing.email;
+        const numberOfParticipants =
+          body.numberOfParticipants !== undefined
+            ? Number(body.numberOfParticipants)
+            : existing.number_of_participants;
+        const specialRequests =
+          body.specialRequests !== undefined
+            ? typeof body.specialRequests === 'string'
+              ? body.specialRequests.trim() || null
+              : null
+            : existing.special_requests;
+        const paymentReference =
+          body.paymentReference !== undefined
+            ? typeof body.paymentReference === 'string'
+              ? body.paymentReference.trim() || null
+              : null
+            : existing.payment_reference ?? null;
+
+        if (customerName.length < 2) {
+          throw new HttpError(400, 'Full name must be at least 2 characters.');
+        }
+        if (phoneNumber.length < 7) {
+          throw new HttpError(400, 'Please enter a valid phone or WhatsApp number.');
+        }
+        if (!EMAIL_RE.test(email)) {
+          throw new HttpError(400, 'Please enter a valid email address.');
+        }
+        if (!Number.isInteger(numberOfParticipants) || numberOfParticipants < 1 || numberOfParticipants > 50) {
+          throw new HttpError(400, 'Participants must be an integer between 1 and 50.');
+        }
+
+        const trip = await getLiveTripById(tx, existing.trip_id);
+        const isActiveStatus =
+          existing.booking_status !== 'Cancelled' && existing.booking_status !== 'Rejected';
+        if (
+          trip &&
+          trip.totalSeats > 0 &&
+          isActiveStatus &&
+          numberOfParticipants > existing.number_of_participants
+        ) {
+          const otherBooked = Math.max(0, trip.bookedSeats - existing.number_of_participants);
+          if (otherBooked + numberOfParticipants > trip.totalSeats) {
+            const availableForBooking = Math.max(0, trip.totalSeats - otherBooked);
+            throw new HttpError(
+              409,
+              `Cannot increase participants to ${numberOfParticipants}: only ${availableForBooking} seat(s) available for this trip.`
+            );
+          }
+        }
+
+        const unitPrice =
+          trip?.pricePerPerson ??
+          Math.round(existing.total_booking_amount / Math.max(1, existing.number_of_participants));
+        const totalBookingAmount = unitPrice * numberOfParticipants;
+        const formattedAmount = `PKR ${totalBookingAmount.toLocaleString('en-US')}`;
+
+        const participants = [
+          { name: customerName },
+          ...Array.from({ length: Math.max(0, numberOfParticipants - 1) }).map((_, idx) => ({
+            name: `Guest ${idx + 2} (${customerName} Group)`
+          }))
+        ];
+
+        let nextCustomAnswers: CustomAnswer[] = [];
+        try {
+          nextCustomAnswers = JSON.parse(existing.custom_answers_json || '[]') as CustomAnswer[];
+        } catch {
+          nextCustomAnswers = [];
+        }
+
+        if (Array.isArray(body.customAnswers)) {
+          const existingById = new Map(nextCustomAnswers.map((a) => [a.fieldId, a]));
+          nextCustomAnswers = (body.customAnswers as Array<Record<string, unknown>>)
+            .filter((a) => a && typeof a.fieldId === 'string')
+            .map((a) => {
+              const prev = existingById.get(String(a.fieldId));
+              return {
+                fieldId: String(a.fieldId),
+                label: typeof a.label === 'string' ? a.label : prev?.label || String(a.fieldId),
+                fieldType:
+                  typeof a.fieldType === 'string' ? a.fieldType : prev?.fieldType,
+                value:
+                  a.value !== undefined
+                    ? (a.value as string | number | boolean | string[])
+                    : prev?.value ?? '',
+                fileId: prev?.fileId,
+                fileName: prev?.fileName,
+                fileUrl: prev?.fileUrl,
+                mimeType: prev?.mimeType
+              };
+            });
+        }
+
+        const now = new Date().toISOString();
+        await tx.run(
+          `
+          UPDATE bookings
+          SET customer_name = ?,
+              phone_number = ?,
+              email = ?,
+              number_of_participants = ?,
+              participants_json = ?,
+              total_booking_amount = ?,
+              formatted_amount = ?,
+              special_requests = ?,
+              payment_reference = ?,
+              custom_answers_json = ?,
+              updated_at = ?
+          WHERE id = ?
+        `,
+          customerName,
+          phoneNumber,
+          email,
+          numberOfParticipants,
+          JSON.stringify(participants),
+          totalBookingAmount,
+          formattedAmount,
+          specialRequests,
+          paymentReference,
+          JSON.stringify(nextCustomAnswers),
+          now,
+          existing.id
+        );
+
+        await tx.run(
+          `
+          INSERT INTO booking_audit_logs (booking_id, timestamp, action, actor, note)
+          VALUES (?, ?, ?, ?, ?)
+        `,
+          existing.id,
+          now,
+          'Registration Edited',
+          actor,
+          typeof body.editNote === 'string' && body.editNote.trim()
+            ? body.editNote.trim()
+            : 'Updated registration details in admin spreadsheet'
+        );
+
+        return existing.id;
+      });
+
+      const updatedRow = await db.get<BookingRow>('SELECT * FROM bookings WHERE id = ?', updatedId);
+      res.json({ booking: await mapBookingRow(db, updatedRow!) });
+    } catch (err) {
+      if (err instanceof HttpError) {
+        res.status(err.status).json({ error: err.message });
+        return;
+      }
+      next(err);
+    }
+  });
+
+  router.delete('/:id', async (req, res, next) => {
+    try {
+      const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+      await db.transaction(async (tx) => {
+        const existing = await tx.get<BookingRow>('SELECT * FROM bookings WHERE id = ?', id);
+        if (!existing) {
+          throw new HttpError(404, 'Booking not found.');
+        }
+
+        const mediaIds = new Set<string>();
+        if (existing.boarding_pass_file_id) {
+          mediaIds.add(existing.boarding_pass_file_id);
+        }
+        if (existing.payment_receipt_url) {
+          const receiptFile = existing.payment_receipt_url.split('/').pop();
+          if (receiptFile) mediaIds.add(receiptFile);
+        }
+        if (existing.uploaded_files_json) {
+          try {
+            const files = JSON.parse(existing.uploaded_files_json) as BookingUploadedFile[];
+            for (const f of files) {
+              if (f.fileId) mediaIds.add(f.fileId);
+            }
+          } catch {
+            // Ignore malformed JSON
+          }
+        }
+
+        for (const mediaId of mediaIds) {
+          await tx.run('DELETE FROM media_files WHERE id = ? OR filename = ?', mediaId, mediaId);
+        }
+
+        await tx.run('DELETE FROM bookings WHERE id = ?', existing.id);
+      });
+
+      res.json({ deleted: true, id });
+    } catch (err) {
+      if (err instanceof HttpError) {
+        res.status(err.status).json({ error: err.message });
+        return;
+      }
       next(err);
     }
   });

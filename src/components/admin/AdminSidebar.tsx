@@ -4,7 +4,6 @@ import {
   Compass,
   Camera,
   Users,
-  Wallet,
   Settings,
   ExternalLink,
   LogOut,
@@ -32,7 +31,7 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
   const navItems = [
     {
       id: 'bookings',
-      label: 'Bookings',
+      label: 'Registrations',
       path: '#/admin/bookings',
       icon: CalendarCheck,
       badge: pendingBookingsCount > 0 ? pendingBookingsCount : undefined
@@ -48,12 +47,6 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
       label: 'Past Trips',
       path: '#/admin/past-trips',
       icon: Camera
-    },
-    {
-      id: 'finance',
-      label: 'Finance',
-      path: '#/admin/finance',
-      icon: Wallet
     },
     {
       id: 'audience',

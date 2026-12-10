@@ -41,6 +41,7 @@ export interface TripRow {
   active_form_version_number?: number | null;
   custom_fields_json: string;
   whatsapp_group_link?: string | null;
+  registration_open?: number | null;
   status: string;
   is_financially_reconciled?: number | null;
   reconciled_at?: string | null;
@@ -145,6 +146,10 @@ export async function getLatestPublishedFormVersion(
 
 export function mapTripRow(row: TripRow): Trip {
   const bookedSeats = Number(row.booked_seats ?? 0);
+  const totalSeats = Number(row.total_seats ?? 0);
+  const unlimitedCapacity = totalSeats <= 0;
+  const registrationOpen = row.registration_open !== 0;
+  const spotsLeft = unlimitedCapacity ? null : Math.max(0, totalSeats - bookedSeats);
 
   return {
     id: row.id,
@@ -159,11 +164,12 @@ export function mapTripRow(row: TripRow): Trip {
     pricePerPerson: row.price_per_person,
     formattedPrice: row.formatted_price,
     price: row.formatted_price,
-    groupSize: row.group_size || 'Open Group (Unlimited)',
-    totalSeats: row.total_seats,
+    groupSize: row.group_size || (unlimitedCapacity ? 'Open Registration' : `Max ${totalSeats} participants`),
+    totalSeats,
     bookedSeats,
-    spotsLeft: 999999,
-    unlimitedCapacity: true,
+    spotsLeft,
+    unlimitedCapacity,
+    registrationOpen,
     badge: row.badge ?? undefined,
     badgeColor: row.badge_color ?? undefined,
     image: row.image,

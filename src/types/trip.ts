@@ -64,11 +64,12 @@ export interface Trip {
   pricePerPerson: number;         // e.g., 89000
   formattedPrice: string;         // e.g., "PKR 89,000"
   price?: string;                 // backwards-compatible alias for formattedPrice
-  groupSize: string;              // e.g., "Open Group"
-  totalSeats: number;
+  groupSize: string;              // e.g., "Open Registration" or "Max 12 participants"
+  totalSeats: number;             // 0 = unlimited capacity, >0 = optional seat cap
   bookedSeats: number;
-  spotsLeft: number;              // unlimited capacity
-  unlimitedCapacity?: boolean;    // always true
+  spotsLeft: number | null;       // null when unlimited capacity
+  unlimitedCapacity?: boolean;    // true when totalSeats <= 0
+  registrationOpen?: boolean;     // Google-Form-style accepting responses toggle (default true)
   badge?: string;
   badgeColor?: string;
   image: string;                  // Cover image

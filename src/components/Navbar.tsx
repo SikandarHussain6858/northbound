@@ -22,7 +22,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onTrackBookingClick }) => {
 
   const navLinks = [
     { name: 'Upcoming Trips', href: '#upcoming-trips' },
-    { name: 'Field Notes', href: '#past-trips' },
+    { name: 'Past Trips', href: '#past-trips' },
     { name: 'How It Works', href: '#booking-steps' },
     { name: 'Reviews', href: '#testimonials' },
   ];
