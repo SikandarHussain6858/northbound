@@ -109,7 +109,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onTrackBookingClick }) => {
                 }}
                 className="w-full py-2.5 px-4 rounded-xl bg-[#0F162A] text-white font-semibold text-sm text-center"
               >
-                Track My Booking
+                Track Booking
               </button>
             )}
           </div>

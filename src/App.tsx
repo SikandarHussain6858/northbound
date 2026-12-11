@@ -10,7 +10,6 @@ import { Footer } from './components/Footer';
 import { TripDetailModal } from './components/TripDetailModal';
 import { ReservationModal } from './components/ReservationModal';
 import { TrackBookingModal } from './components/TrackBookingModal';
-import { ScrollProgressBar } from './components/ScrollProgressBar';
 import { ScrollToTop } from './components/ScrollToTop';
 import { Trip } from './types/trip';
 import { usePublicTrips } from './services/api';
@@ -124,8 +123,6 @@ export const App: React.FC = () => {
     <div className="min-h-screen bg-white text-[#475569] font-poppins selection:bg-[#0F162A]/10 selection:text-[#0F162A] relative overflow-x-hidden">
       {/* 1. Navbar with Northbound by HBR Logo */}
       <Navbar onTrackBookingClick={() => setTrackModalOpen(true)} />
-
-      <ScrollProgressBar />
 
       {/* 2. Lean 5-Section Editorial Flow */}
       <main>

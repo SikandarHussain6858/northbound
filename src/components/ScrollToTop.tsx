@@ -40,7 +40,7 @@ export const ScrollToTop: React.FC = () => {
     >
       <button
         onClick={scrollToTop}
-        className="group relative w-12 h-12 rounded-full bg-[#0F162A] text-white flex items-center justify-center shadow-2xl hover:bg-[#1E293B] hover:scale-110 active:scale-95 transition-all border border-white/20 focus:outline-none"
+        className="group relative w-12 h-12 rounded-full bg-[#0F162A] text-white flex items-center justify-center shadow-2xl hover:bg-[#1E293B] hover:-translate-y-0.5 active:scale-95 transition-all border border-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F162A]/40 focus-visible:ring-offset-2"
         aria-label="Scroll back to top"
         title="Scroll to top"
       >
@@ -58,7 +58,7 @@ export const ScrollToTop: React.FC = () => {
             cx="24"
             cy="24"
             r="18"
-            className="stroke-amber-400 transition-all duration-100"
+            className="stroke-white/85 transition-all duration-100"
             strokeWidth="2.5"
             fill="transparent"
             strokeDasharray={circumference}

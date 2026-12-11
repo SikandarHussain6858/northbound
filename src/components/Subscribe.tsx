@@ -1,14 +1,17 @@
 import React, { useState } from 'react';
+import { Mail, CheckCircle2, AlertCircle } from 'lucide-react';
 import { api } from '../services/api';
 
 export const Subscribe: React.FC = () => {
   const [email, setEmail] = useState('');
   const [isSubscribed, setIsSubscribed] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [error, setError] = useState('');
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!email.trim() || isSubmitting) return;
+    setError('');
     try {
       setIsSubmitting(true);
       await api.subscribeNewsletter(email.trim());
@@ -16,98 +19,63 @@ export const Subscribe: React.FC = () => {
       setTimeout(() => {
         setIsSubscribed(false);
         setEmail('');
-      }, 4000);
-    } catch {
-      // Keep input for retry
+      }, 4500);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to subscribe right now. Please try again.');
     } finally {
       setIsSubmitting(false);
     }
   };
 
   return (
-    <section id="subscribe" className="relative w-full max-w-[1240px] mx-auto py-16 px-6 sm:px-8">
-      {/* Decorative Plus Grid in Bottom-Right Corner */}
-      <div className="absolute -bottom-2 -right-2 pointer-events-none select-none opacity-40 sm:opacity-80">
-        <div className="grid grid-cols-4 gap-3 text-xs sm:text-base font-bold text-[#E2E8F0]">
-          {Array.from({ length: 16 }).map((_, idx) => (
-            <span
-              key={idx}
-              className={
-                idx === 2
-                  ? 'text-[#0F162A]'
-                  : idx === 12
-                  ? 'text-[#475569]'
-                  : 'text-[#E2E8F0]'
-              }
-            >
-              +
-            </span>
-          ))}
-        </div>
-      </div>
-
-      {/* Main Banner Container */}
-      <div className="relative bg-[#0F162A]/[0.04] border border-[#0F162A]/10 rounded-tl-[20px] rounded-tr-[80px] sm:rounded-tr-[129px] rounded-bl-[20px] rounded-br-[20px] p-8 sm:p-14 lg:p-20 overflow-hidden">
-        {/* Floating Paper Airplane Send Icon on Top Right */}
-        <div className="absolute top-0 right-0 sm:top-[-2px] sm:right-[-2px] w-[50px] sm:w-[70px] h-[50px] sm:h-[70px] z-20 pointer-events-none">
-          <img
-            src="/assets/northbound-send.svg"
-            alt=""
-            className="w-full h-full object-contain drop-shadow-md"
-          />
-        </div>
-
-        {/* Decorative Ring Background Shapes */}
-        <div className="absolute -bottom-20 -left-20 w-[350px] h-[350px] pointer-events-none select-none opacity-10 filter grayscale">
-          <img src="/assets/7a332.svg" alt="" className="w-full h-full object-contain" />
-        </div>
-        <div className="absolute -top-16 -right-16 w-[300px] h-[300px] pointer-events-none select-none opacity-10 filter grayscale">
-          <img src="/assets/ac280.svg" alt="" className="w-full h-full object-contain" />
-        </div>
-
-        {/* Content */}
-        <div className="relative z-10 max-w-[860px] mx-auto text-center">
-          <h2 className="font-poppins font-semibold text-2xl sm:text-3xl lg:text-[33px] leading-snug sm:leading-[54px] text-[#0F162A] mb-10 sm:mb-14">
-            Subscribe to get exclusive itineraries, latest expeditions, and <br className="hidden md:inline" />
-            special offers from Northbound by HBR
+    <section id="subscribe" className="w-full max-w-[1240px] mx-auto py-16 lg:py-24 px-6 sm:px-8">
+      <div className="rounded-3xl bg-slate-50 border border-slate-200/80 px-6 py-12 sm:px-12 sm:py-16 lg:px-16">
+        <div className="max-w-2xl mx-auto text-center">
+          <h2 className="font-volkhov font-bold text-3xl sm:text-4xl text-[#0F162A] leading-tight">
+            Get notified when new trips open
           </h2>
+          <p className="mt-3 text-sm sm:text-base text-[#475569] leading-relaxed">
+            Early access to upcoming Northern Pakistan departures and curated itineraries from Northbound by HBR.
+          </p>
 
           {isSubscribed ? (
-            <div className="bg-[#0F162A] text-white rounded-xl px-6 py-4 max-w-md mx-auto text-center font-medium animate-fadeIn shadow-lg">
-              🎉 Thank you for subscribing to Northbound by HBR! We will be in touch soon.
+            <div className="mt-8 bg-[#0F162A] text-white rounded-xl px-5 py-4 max-w-md mx-auto text-sm font-medium flex items-center justify-center space-x-2.5 animate-fadeIn">
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span>You&apos;re on the list. We&apos;ll notify you before new trips open.</span>
             </div>
           ) : (
             <form
               onSubmit={handleSubmit}
-              className="flex flex-col sm:flex-row items-center justify-center gap-4 sm:gap-6 max-w-[620px] mx-auto"
+              className="mt-8 flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-3 max-w-xl mx-auto"
             >
-              {/* Email Input Field */}
-              <div className="relative w-full sm:w-[420px]">
-                <div className="absolute inset-y-0 left-0 pl-6 flex items-center pointer-events-none">
-                  <img
-                    src="/assets/a24bf.svg"
-                    alt="mail"
-                    className="w-5 h-4 object-contain opacity-70"
-                  />
-                </div>
+              <div className="relative flex-1">
+                <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="email"
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="Your email address"
-                  className="w-full bg-white text-[#0F162A] placeholder-[#475569]/60 pl-16 pr-6 py-4 sm:py-5 rounded-[10px] font-poppins text-sm sm:text-base outline-none focus:ring-2 focus:ring-[#0F162A]/30 border border-slate-200/80 shadow-sm"
+                  aria-label="Email address"
+                  className="w-full bg-white text-[#0F162A] placeholder-slate-400 pl-10 pr-4 py-3.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-[#0F162A]/40"
                 />
               </div>
 
-              {/* Subscribe Button */}
               <button
                 type="submit"
-                className="w-full sm:w-auto bg-[#0F162A] hover:bg-[#1E293B] text-white font-opensans font-semibold text-[17px] px-8 sm:px-10 py-4 sm:py-5 rounded-[10px] shadow-[0px_10px_25px_0px_rgba(15,22,42,0.2)] hover:shadow-lg transition-all hover:scale-[1.02] active:scale-[0.98] whitespace-nowrap"
+                disabled={isSubmitting}
+                className="bg-[#0F162A] hover:bg-[#1E293B] text-white font-semibold text-sm px-7 py-3.5 rounded-xl transition-colors whitespace-nowrap disabled:opacity-60 disabled:cursor-not-allowed"
               >
-                Subscribe
+                {isSubmitting ? 'Subscribing...' : 'Subscribe'}
               </button>
             </form>
+          )}
+
+          {error && (
+            <div className="mt-4 inline-flex items-center space-x-2 px-4 py-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{error}</span>
+            </div>
           )}
         </div>
       </div>
