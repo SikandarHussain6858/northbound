@@ -279,6 +279,7 @@ export const AdminTripsView: React.FC = () => {
                     {
                       label: 'Export Excel (.xlsx)',
                       icon: <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />,
+                      dividerBefore: true,
                       onClick: () => void api.downloadTripResponsesExcel(trip.id)
                     },
                     {
@@ -297,6 +298,7 @@ export const AdminTripsView: React.FC = () => {
                         ) : (
                           <Lock className="w-3.5 h-3.5 text-amber-600" />
                         ),
+                      dividerBefore: true,
                       onClick: () => void handleToggleRegistration(trip)
                     },
                     {
@@ -323,6 +325,7 @@ export const AdminTripsView: React.FC = () => {
                     label: 'Delete Trip',
                     icon: <Trash2 className="w-3.5 h-3.5" />,
                     danger: true,
+                    dividerBefore: true,
                     onClick: () => {
                       setForceDeleteWithBookings(false);
                       setDeleteCandidate(trip);

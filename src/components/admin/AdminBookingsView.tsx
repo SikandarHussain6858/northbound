@@ -285,6 +285,7 @@ export const AdminBookingsView: React.FC = () => {
       {
         label: 'Message on WhatsApp',
         icon: <MessageCircle className="w-3.5 h-3.5 text-emerald-600" />,
+        dividerBefore: true,
         href: waHref
       },
       {
@@ -314,6 +315,7 @@ export const AdminBookingsView: React.FC = () => {
         label: 'Reject Registration',
         icon: <XCircle className="w-3.5 h-3.5" />,
         danger: true,
+        dividerBefore: true,
         disabled: updatingId === b.id,
         onClick: () => {
           setRejectCandidate(b);
@@ -326,6 +328,7 @@ export const AdminBookingsView: React.FC = () => {
       label: 'Delete Row',
       icon: <Trash2 className="w-3.5 h-3.5" />,
       danger: true,
+      dividerBefore: b.bookingStatus !== 'Pending',
       disabled: updatingId === b.id,
       onClick: () => setDeleteCandidate(b)
     });
