@@ -121,7 +121,7 @@ export const UpcomingTrips: React.FC<UpcomingTripsProps> = ({ onBookTrip, onSele
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-8 lg:gap-10">
           {filteredTrips.map((trip) => {
-            const secondaryPhoto = trip.additionalImages?.[0] || trip.fallbackImage;
+            const secondaryPhoto = trip.additionalImages?.[0];
             return (
               <article
                 key={trip.id}
@@ -129,18 +129,23 @@ export const UpcomingTrips: React.FC<UpcomingTripsProps> = ({ onBookTrip, onSele
               >
                 {/* Photo-Led Header with Secondary Photo Reveal on Hover */}
                 <div className="relative w-full h-[280px] sm:h-[310px] overflow-hidden bg-slate-900">
-                  <img
-                    src={trip.image}
-                    alt={trip.title}
-                    onError={(e) => {
-                      (e.target as HTMLImageElement).src = trip.fallbackImage || '/photos/hunza-passu.jpg';
-                    }}
-                    className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
-                  />
+                  {trip.image && (
+                    <img
+                      src={trip.image}
+                      alt={trip.title}
+                      onError={(e) => {
+                        e.currentTarget.style.display = 'none';
+                      }}
+                      className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
+                    />
+                  )}
                   {secondaryPhoto && secondaryPhoto !== trip.image && (
                     <img
                       src={secondaryPhoto}
                       alt={`${trip.title} alternate view`}
+                      onError={(e) => {
+                        e.currentTarget.style.display = 'none';
+                      }}
                       className="absolute inset-0 w-full h-full object-cover opacity-0 group-hover:opacity-100 transition-opacity duration-500"
                     />
                   )}

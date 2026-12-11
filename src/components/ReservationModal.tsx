@@ -433,14 +433,18 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
 
             {/* Selected Trip Snapshot */}
             <div className="bg-slate-50 p-4 rounded-2xl border border-slate-100 mb-5 flex items-center space-x-3.5">
-              <img
-                src={activeTrip.image}
-                alt=""
-                onError={(e) => {
-                  (e.target as HTMLImageElement).src = activeTrip.fallbackImage || '/assets/9b93e.png';
-                }}
-                className="w-14 h-14 rounded-xl object-cover flex-shrink-0"
-              />
+              <div className="w-14 h-14 rounded-xl bg-slate-200/70 overflow-hidden flex items-center justify-center flex-shrink-0">
+                {activeTrip.image && (
+                  <img
+                    src={activeTrip.image}
+                    alt=""
+                    onError={(e) => {
+                      e.currentTarget.style.display = 'none';
+                    }}
+                    className="w-full h-full object-cover"
+                  />
+                )}
+              </div>
               <div className="flex-1 min-w-0">
                 <h4 className="font-bold text-sm text-[#0F162A] truncate">
                   {activeTrip.title}

@@ -72,14 +72,16 @@ export const Hero: React.FC<HeroProps> = ({ onFindOutMore, onBookTrip }) => {
                 isCurrent ? 'opacity-100 scale-100' : 'opacity-0 scale-[1.04] pointer-events-none'
               }`}
             >
-              <img
-                src={slide.image || '/photos/hunza-passu.jpg'}
-                alt={altText}
-                onError={(e) => {
-                  (e.target as HTMLImageElement).src = '/photos/hunza-passu.jpg';
-                }}
-                className="w-full h-full object-cover"
-              />
+              {slide.image && (
+                <img
+                  src={slide.image}
+                  alt={altText}
+                  onError={(e) => {
+                    e.currentTarget.style.display = 'none';
+                  }}
+                  className="w-full h-full object-cover"
+                />
+              )}
             </div>
           );
         })}

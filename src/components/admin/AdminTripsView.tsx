@@ -334,16 +334,18 @@ export const AdminTripsView: React.FC = () => {
                       {/* Trip Identity & Dates */}
                       <td className="px-5 py-4">
                         <div className="flex items-center space-x-3.5">
-                          <img
-                            src={trip.image}
-                            alt=""
-                            onError={(e) => {
-                              if (trip.fallbackImage) {
-                                (e.target as HTMLImageElement).src = trip.fallbackImage;
-                              }
-                            }}
-                            className="w-12 h-12 rounded-xl object-cover bg-slate-100 flex-shrink-0 border border-slate-200/60"
-                          />
+                          <div className="w-12 h-12 rounded-xl bg-slate-100 flex-shrink-0 border border-slate-200/60 overflow-hidden">
+                            {trip.image && (
+                              <img
+                                src={trip.image}
+                                alt=""
+                                onError={(e) => {
+                                  e.currentTarget.style.display = 'none';
+                                }}
+                                className="w-full h-full object-cover"
+                              />
+                            )}
+                          </div>
                           <div>
                             <div className="font-volkhov font-bold text-slate-900 text-sm">
                               {trip.title}

@@ -69,14 +69,16 @@ export const TripDetailModal: React.FC<TripDetailModalProps> = ({
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain divide-y divide-slate-100">
           {/* Hero Cover */}
           <div className="relative h-64 sm:h-80 bg-slate-900">
-            <img
-              src={trip.image}
-              alt={trip.title}
-              onError={(e) => {
-                (e.target as HTMLImageElement).src = trip.fallbackImage || '/photos/hunza-passu.jpg';
-              }}
-              className="w-full h-full object-cover"
-            />
+            {trip.image && (
+              <img
+                src={trip.image}
+                alt={trip.title}
+                onError={(e) => {
+                  e.currentTarget.style.display = 'none';
+                }}
+                className="w-full h-full object-cover"
+              />
+            )}
             <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/30 to-transparent" />
             <div className="absolute bottom-5 left-6 right-6 text-white flex flex-col sm:flex-row sm:items-end justify-between gap-3">
               <div>
