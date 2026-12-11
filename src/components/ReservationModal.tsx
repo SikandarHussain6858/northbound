@@ -73,7 +73,6 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
   const [customerName, setCustomerName] = useState('');
   const [phoneNumber, setPhoneNumber] = useState('');
   const [email, setEmail] = useState('');
-  const [guestsCount, setGuestsCount] = useState<number>(1);
   const [specialRequests, setSpecialRequests] = useState('');
   const [customAnswers, setCustomAnswers] = useState<Record<string, string | number | boolean | string[]>>({});
   const [fileUploads, setFileUploads] = useState<Record<string, FileUploadPayload>>({});
@@ -128,15 +127,11 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
 
   const activeTrip = liveTrip || trip;
   const pricePerPerson = activeTrip.pricePerPerson || 0;
-  const totalAmount = pricePerPerson * guestsCount;
+  const totalAmount = pricePerPerson;
   const receiptEnabled = activeTrip.receiptUploadEnabled !== false;
   const receiptRequired = receiptEnabled && Boolean(activeTrip.receiptUploadRequired);
   const isClosed = activeTrip.registrationOpen === false;
   const isSoldOut = !activeTrip.unlimitedCapacity && (activeTrip.spotsLeft ?? 0) <= 0;
-  const maxParticipants =
-    !activeTrip.unlimitedCapacity && activeTrip.spotsLeft !== null
-      ? Math.max(1, Math.min(12, activeTrip.spotsLeft))
-      : 12;
 
   const handleCustomAnswerChange = (
     fieldId: string,
@@ -279,7 +274,7 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
         customerName: customerName.trim(),
         phoneNumber: phoneNumber.trim(),
         email: email.trim(),
-        numberOfParticipants: guestsCount,
+        numberOfParticipants: 1,
         specialRequests: specialRequests.trim() || undefined,
         idempotencyKey,
         customAnswers: formattedCustomAnswers,
@@ -327,7 +322,6 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
     setCustomerName('');
     setPhoneNumber('');
     setEmail('');
-    setGuestsCount(1);
     setSpecialRequests('');
     setCustomAnswers({});
     setFileUploads({});
@@ -369,10 +363,6 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
               <div className="flex justify-between">
                 <span className="text-slate-400">Booking ID:</span>
                 <span className="font-mono font-bold text-slate-900">{confirmedBooking.bookingReference}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-400">Participants:</span>
-                <span className="font-semibold text-slate-900">{confirmedBooking.numberOfParticipants}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-400">Total Amount:</span>
@@ -564,31 +554,13 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3 items-center">
-                <div>
-                  <label className="block text-xs font-semibold text-[#0F162A] mb-1 uppercase tracking-wider">
-                    Participants
-                  </label>
-                  <select
-                    disabled={isSubmitting}
-                    value={guestsCount}
-                    onChange={(e) => setGuestsCount(Number(e.target.value))}
-                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-xs sm:text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-[#0F162A]/40 bg-white"
-                  >
-                    {Array.from({ length: maxParticipants }).map((_, i) => (
-                      <option key={i + 1} value={i + 1}>
-                        {i + 1} {i === 0 ? 'Participant' : 'Participants'}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="bg-slate-50 p-3 rounded-xl border border-slate-100 text-right">
-                  <span className="text-[11px] text-slate-500 block">Total Amount</span>
-                  <span className="font-volkhov font-bold text-sm sm:text-base text-[#0F162A]">
-                    PKR {totalAmount.toLocaleString()}
-                  </span>
-                </div>
+              <div className="bg-slate-50 px-4 py-3 rounded-xl border border-slate-100 flex items-center justify-between">
+                <span className="text-xs font-semibold text-slate-600 uppercase tracking-wider">
+                  Registration Fee (Per Person)
+                </span>
+                <span className="font-volkhov font-bold text-sm sm:text-base text-[#0F162A]">
+                  PKR {totalAmount.toLocaleString()}
+                </span>
               </div>
 
               {/* Dynamic Custom Registration Questions */}
