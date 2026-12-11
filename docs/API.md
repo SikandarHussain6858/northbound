@@ -93,11 +93,16 @@
 - `GET /api/admin/trips/:id/confirmed-phones` — Returns formatted Pakistani (`+92...`) phone list for confirmed passengers.
 
 ### Phase 4 (V4) — Permanent Traveler Database & Marketing `[LIVE - V4]`
-- `POST /api/subscribers` — Public newsletter subscription endpoint wired to `Subscribe.tsx`, saved into `customers` (`source = 'newsletter'`).
+- `POST /api/subscribers` — Public newsletter subscription endpoint wired to `Subscribe.tsx`, saved into `customers` (`source = 'newsletter'`) and sends a branded Welcome email to fresh signups.
+- `GET /api/unsubscribe?token=...` & `POST /api/unsubscribe?token=...` — One-click HMAC-signed unsubscribe endpoint (`marketing_opt_in = 0`) + `POST /api/unsubscribe/resubscribe?token=...` undo handler.
 - `POST /api/bookings/track` — Public self-service booking tracker (`{ bookingReference, contact }`); verifies email or phone before returning booking details, boarding pass itinerary, and (only when `Confirmed`) `whatsappGroupLink`.
 - `GET /api/admin/customers` — Filterable Traveler & Subscriber directory (`?segment=`, `?destination=`, `?search=`).
 - `GET /api/admin/customers/broadcast.csv` — Export filtered WhatsApp Broadcast contact list CSV.
-- `POST /api/admin/campaigns/trip-launch` — Send New Trip Launch announcement email to opted-in travelers.
+- `GET /api/admin/campaigns` — List recent sent email campaigns from `email_campaigns`.
+- `POST /api/admin/campaigns/preview` — Render live branded campaign preview HTML, text, subject, and opted-in recipient count.
+- `POST /api/admin/campaigns/test` — Send a `[TEST]`-prefixed campaign preview to the admin or specified test email.
+- `POST /api/admin/campaigns/send` — Send personalized segmented marketing campaign (`trip_launch`, `last_call`, `past_trip_story`, `custom_announcement`) with pooled SMTP + `List-Unsubscribe` headers and log to `email_campaigns`.
+- `POST /api/admin/campaigns/trip-launch` — Backward-compatible Trip Launch endpoint delegating to the branded template engine.
 
 ### Phase 5 (V5) — Company Settings *(Finance endpoints disabled)* `[LIVE - V5]`
 - `GET /api/settings` — Public company contact info, introduction, and social links (used by `Footer.tsx`).

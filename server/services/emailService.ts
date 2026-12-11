@@ -3,7 +3,15 @@ import type { AppDatabase } from '../db.js';
 import type { Booking } from '../../src/types/booking.js';
 import type { Trip } from '../../src/types/trip.js';
 import { getCompanySettings } from '../routes/settings.js';
+import { getLiveTripById } from '../mappers.js';
 import { getOrCreateBoardingPassPdf } from './boardingPassService.js';
+import {
+  buildBookingConfirmedEmail,
+  buildBookingPendingEmail,
+  buildBookingRejectedEmail,
+  buildNewsletterWelcomeEmail,
+  buildUnsubscribeUrl
+} from './emailTemplates.js';
 
 export type EmailTemplate = 'booking_pending' | 'booking_confirmed' | 'booking_rejected';
 
@@ -11,6 +19,17 @@ export interface EmailAttachment {
   filename: string;
   content: Buffer;
   contentType: string;
+}
+
+export interface EmailDeliveryParams {
+  to: string;
+  subject: string;
+  html: string;
+  text?: string;
+  replyTo?: string;
+  headers?: Record<string, string>;
+  attachments?: EmailAttachment[];
+  maxAttempts?: number;
 }
 
 export interface EmailDeliveryResult {
@@ -25,12 +44,9 @@ async function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function deliverOnce(params: {
-  to: string;
-  subject: string;
-  html: string;
-  attachments?: EmailAttachment[];
-}): Promise<Omit<EmailDeliveryResult, 'attempts'>> {
+async function deliverOnce(
+  params: Omit<EmailDeliveryParams, 'maxAttempts'>
+): Promise<Omit<EmailDeliveryResult, 'attempts'>> {
   const resendKey = process.env.RESEND_API_KEY?.trim();
   const smtpUser = process.env.SMTP_USER?.trim();
   const smtpPass = process.env.SMTP_PASS?.replace(/\s+/g, '');
@@ -48,8 +64,11 @@ async function deliverOnce(params: {
         body: JSON.stringify({
           from: fromEmail,
           to: [params.to],
+          reply_to: params.replyTo || undefined,
           subject: params.subject,
           html: params.html,
+          text: params.text || undefined,
+          headers: params.headers || undefined,
           attachments: params.attachments?.map((att) => ({
             filename: att.filename,
             content: att.content.toString('base64')
@@ -93,8 +112,11 @@ async function deliverOnce(params: {
       await transporter.sendMail({
         from: fromEmail,
         to: params.to,
+        replyTo: params.replyTo,
         subject: params.subject,
         html: params.html,
+        text: params.text,
+        headers: params.headers,
         attachments: params.attachments?.map((att) => ({
           filename: att.filename,
           content: att.content,
@@ -119,13 +141,7 @@ async function deliverOnce(params: {
   return { status: 'logged', provider: 'console', attachmentName };
 }
 
-export async function deliverEmail(params: {
-  to: string;
-  subject: string;
-  html: string;
-  attachments?: EmailAttachment[];
-  maxAttempts?: number;
-}): Promise<EmailDeliveryResult> {
+export async function deliverEmail(params: EmailDeliveryParams): Promise<EmailDeliveryResult> {
   const maxAttempts = params.maxAttempts ?? 3;
   let lastResult: Omit<EmailDeliveryResult, 'attempts'> = {
     status: 'failed',
@@ -146,136 +162,91 @@ export async function deliverEmail(params: {
   return { ...lastResult, attempts: maxAttempts };
 }
 
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
+export async function deliverEmailBatch(
+  messages: Array<Omit<EmailDeliveryParams, 'maxAttempts'>>
+): Promise<EmailDeliveryResult[]> {
+  if (messages.length === 0) return [];
 
-async function buildEmailContent(
-  db: AppDatabase,
-  template: EmailTemplate,
-  booking: Booking,
-  trip?: Trip | null
-): Promise<{ subject: string; html: string }> {
-  const settings = await getCompanySettings(db);
-  const name = escapeHtml(booking.customerName);
-  const ref = escapeHtml(booking.bookingReference);
-  const tripTitle = escapeHtml(trip?.title || booking.tripTitle);
-  const destination = escapeHtml(trip?.destination || trip?.location || 'Northern Pakistan');
-  const datesLabel = escapeHtml(
-    trip?.departureDate && trip?.returnDate
-      ? `${trip.departureDate} to ${trip.returnDate}`
-      : trip?.dates || 'Confirmed dates'
-  );
-  const amount = escapeHtml(booking.formattedAmount);
-  const companyName = escapeHtml(settings.companyName || 'Northbound by HBR');
+  const resendKey = process.env.RESEND_API_KEY?.trim();
+  const smtpUser = process.env.SMTP_USER?.trim();
+  const smtpPass = process.env.SMTP_PASS?.replace(/\s+/g, '');
 
-  if (template === 'booking_pending') {
-    const bankName = settings.bankDetails?.bankName || process.env.BANK_NAME || 'Meezan Bank Limited';
-    const accountTitle = settings.bankDetails?.accountTitle || process.env.BANK_ACCOUNT_TITLE || 'Northbound by HBR';
-    const accountNumber =
-      settings.bankDetails?.iban ||
-      settings.bankDetails?.accountNumber ||
-      process.env.BANK_ACCOUNT_NUMBER ||
-      'PK00MEZN0000000000000000';
-    const tripPaymentInstructions = trip?.paymentInstructions?.trim();
-    const instructions =
-      tripPaymentInstructions ||
-      settings.bankDetails?.instructions ||
-      `Please use ${booking.bookingReference} as your payment reference and upload your receipt for manual verification.`;
+  // Use pooled SMTP when Gmail/SMTP is active (and Resend isn't overriding)
+  if (!resendKey && smtpUser && smtpPass) {
+    const host = process.env.SMTP_HOST?.trim() || 'smtp.gmail.com';
+    const port = Number(process.env.SMTP_PORT || 465);
+    const fromEmail = process.env.EMAIL_FROM?.trim() || `Northbound by HBR <${smtpUser}>`;
 
-    return {
-      subject: `Registration Received (${booking.bookingReference}) — ${trip?.title || booking.tripTitle}`,
-      html: `
-        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; color: #0F162A;">
-          <h2>Assalam-o-Alaikum ${name},</h2>
-          <p>Thank you for registering with <strong>${companyName}</strong> for <strong>${tripTitle}</strong>.</p>
-          <div style="background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 8px; padding: 14px; margin: 14px 0;">
-            <p style="margin: 4px 0;"><strong>Booking ID:</strong> ${ref}</p>
-            <p style="margin: 4px 0;"><strong>Trip:</strong> ${tripTitle}</p>
-            <p style="margin: 4px 0;"><strong>Destination:</strong> ${destination}</p>
-            <p style="margin: 4px 0;"><strong>Dates:</strong> ${datesLabel}</p>
-            <p style="margin: 4px 0;"><strong>Participants:</strong> ${booking.numberOfParticipants}</p>
-            <p style="margin: 4px 0;"><strong>Total Amount:</strong> ${amount}</p>
-            <p style="margin: 4px 0;"><strong>Status:</strong> <span style="color: #B45309; font-weight: bold;">Pending</span></p>
-          </div>
-          <div style="background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 8px; padding: 16px; margin: 16px 0;">
-            <h3 style="margin-top: 0;">Payment Instructions</h3>
-            ${
-              tripPaymentInstructions
-                ? `<p style="margin: 0; white-space: pre-line; font-size: 13px; color: #334155;">${escapeHtml(tripPaymentInstructions)}</p>`
-                : `
-                  <p style="margin: 4px 0;"><strong>Bank:</strong> ${escapeHtml(bankName)}</p>
-                  <p style="margin: 4px 0;"><strong>Account Title:</strong> ${escapeHtml(accountTitle)}</p>
-                  <p style="margin: 4px 0;"><strong>IBAN / Account:</strong> ${escapeHtml(accountNumber)}</p>
-                  <p style="margin-bottom: 0; font-size: 13px; color: #475569;">${escapeHtml(instructions)}</p>
-                `
+    const transporter = nodemailer.createTransport({
+      host,
+      port,
+      secure: port === 465,
+      pool: true,
+      maxConnections: 3,
+      maxMessages: 100,
+      auth: { user: smtpUser, pass: smtpPass },
+      connectionTimeout: 8000,
+      greetingTimeout: 8000,
+      socketTimeout: 12000
+    });
+
+    const results: EmailDeliveryResult[] = [];
+    try {
+      for (let i = 0; i < messages.length; i++) {
+        const msg = messages[i];
+        const attachmentName = msg.attachments?.[0]?.filename;
+        let sent = false;
+        let lastErr = '';
+        let attempts = 0;
+
+        for (let attempt = 1; attempt <= 2; attempt++) {
+          attempts = attempt;
+          try {
+            await transporter.sendMail({
+              from: fromEmail,
+              to: msg.to,
+              replyTo: msg.replyTo,
+              subject: msg.subject,
+              html: msg.html,
+              text: msg.text,
+              headers: msg.headers,
+              attachments: msg.attachments?.map((att) => ({
+                filename: att.filename,
+                content: att.content,
+                contentType: att.contentType
+              }))
+            });
+            sent = true;
+            break;
+          } catch (err) {
+            lastErr = err instanceof Error ? err.message : 'SMTP batch send failed';
+            if (attempt < 2 && process.env.NODE_ENV !== 'test') {
+              await sleep(250);
             }
-          </div>
-          <p style="font-size: 12px; color: #64748B;">Our team will manually verify your payment and send your confirmed boarding pass shortly.</p>
-        </div>
-      `
-    };
+          }
+        }
+
+        results.push(
+          sent
+            ? { status: 'sent', provider: 'smtp', attempts, attachmentName }
+            : { status: 'failed', provider: 'smtp', error: lastErr, attempts, attachmentName }
+        );
+
+        if (i < messages.length - 1 && process.env.NODE_ENV !== 'test') {
+          await sleep(120);
+        }
+      }
+    } finally {
+      transporter.close();
+    }
+    return results;
   }
 
-  if (template === 'booking_rejected') {
-    const reason = escapeHtml(
-      booking.rejectionReason || 'Your registration could not be confirmed at this time.'
-    );
-
-    return {
-      subject: `Registration Update (${booking.bookingReference}) — ${trip?.title || booking.tripTitle}`,
-      html: `
-        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; color: #0F162A;">
-          <h2>Assalam-o-Alaikum ${name},</h2>
-          <p>We have reviewed your registration for <strong>${tripTitle}</strong> (${ref}).</p>
-          <p><strong>Status:</strong> <span style="color: #BE123C; font-weight: bold;">Rejected</span></p>
-          <div style="background: #FFF1F2; border: 1px solid #FECDD3; border-radius: 8px; padding: 16px; margin: 16px 0;">
-            <h3 style="margin-top: 0; color: #9F1239;">Reason</h3>
-            <p style="margin-bottom: 0; color: #881337;">${reason}</p>
-          </div>
-          <p style="font-size: 13px; color: #475569;">If you have questions or would like to submit an updated payment receipt, please reply to this email or contact ${companyName}.</p>
-        </div>
-      `
-    };
+  const results: EmailDeliveryResult[] = [];
+  for (const msg of messages) {
+    results.push(await deliverEmail({ ...msg, maxAttempts: 2 }));
   }
-
-  const whatsappButton = trip?.whatsappGroupLink
-    ? `<p style="margin: 20px 0;"><a href="${escapeHtml(trip.whatsappGroupLink)}" style="display: inline-block; background: #16A34A; color: #FFFFFF; padding: 12px 20px; border-radius: 8px; text-decoration: none; font-weight: bold;">Join Trip WhatsApp Group</a></p>`
-    : '';
-
-  const instructionsList =
-    trip?.instructions && trip.instructions.length > 0
-      ? `<ul>${trip.instructions.map((item) => `<li>${escapeHtml(item)}</li>`).join('')}</ul>`
-      : '<p>Our expedition lead will share exact pickup coordinates 48 hours before departure.</p>';
-
-  return {
-    subject: `Confirmed & Boarding Pass Attached: ${booking.bookingReference} — ${trip?.title || booking.tripTitle}`,
-    html: `
-      <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; color: #0F162A;">
-        <h2>Your Expedition is Confirmed, ${name}!</h2>
-        <p>We have verified your payment and confirmed your registration for <strong>${tripTitle}</strong>.</p>
-        <div style="background: #ECFDF5; border: 1px solid #A7F3D0; border-radius: 8px; padding: 14px; margin: 14px 0;">
-          <p style="margin: 4px 0;"><strong>Booking ID:</strong> ${ref}</p>
-          <p style="margin: 4px 0;"><strong>Trip:</strong> ${tripTitle}</p>
-          <p style="margin: 4px 0;"><strong>Destination:</strong> ${destination}</p>
-          <p style="margin: 4px 0;"><strong>Dates:</strong> ${datesLabel}</p>
-          <p style="margin: 4px 0;"><strong>Status:</strong> <span style="color: #047857; font-weight: bold;">Confirmed</span></p>
-          <p style="margin: 4px 0;"><strong>Total Paid:</strong> ${amount}</p>
-        </div>
-        <p><strong>Your personalized Boarding Pass PDF is attached to this email.</strong> Please keep it handy for check-in at departure.</p>
-        ${whatsappButton}
-        <div style="background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 8px; padding: 16px; margin: 16px 0;">
-          <h3 style="margin-top: 0;">Trip Guidelines &amp; Pickup</h3>
-          ${instructionsList}
-        </div>
-        <p style="font-size: 12px; color: #64748B;">${companyName} — See you in the mountains!</p>
-      </div>
-    `
-  };
+  return results;
 }
 
 export async function sendBookingEmail(
@@ -284,7 +255,14 @@ export async function sendBookingEmail(
   booking: Booking,
   trip?: Trip | null
 ): Promise<EmailDeliveryResult> {
-  const { subject, html } = await buildEmailContent(db, template, booking, trip);
+  const settings = await getCompanySettings(db);
+  const rendered =
+    template === 'booking_pending'
+      ? buildBookingPendingEmail({ booking, trip, settings })
+      : template === 'booking_rejected'
+      ? buildBookingRejectedEmail({ booking, trip, settings })
+      : buildBookingConfirmedEmail({ booking, trip, settings });
+
   const attachments: EmailAttachment[] = [];
 
   if (template === 'booking_confirmed' && booking.bookingStatus === 'Confirmed') {
@@ -299,8 +277,10 @@ export async function sendBookingEmail(
   const now = new Date().toISOString();
   const result = await deliverEmail({
     to: booking.email,
-    subject,
-    html,
+    replyTo: settings.contactEmail || undefined,
+    subject: rendered.subject,
+    html: rendered.html,
+    text: rendered.text,
     attachments: attachments.length > 0 ? attachments : undefined
   });
 
@@ -313,7 +293,7 @@ export async function sendBookingEmail(
     booking.id,
     booking.email,
     template,
-    subject,
+    rendered.subject,
     result.status,
     result.provider,
     result.error ?? null,
@@ -323,4 +303,35 @@ export async function sendBookingEmail(
   );
 
   return result;
+}
+
+export async function sendWelcomeEmail(
+  db: AppDatabase,
+  params: { email: string; fullName: string }
+): Promise<EmailDeliveryResult> {
+  const settings = await getCompanySettings(db);
+  const nextTripRow = await db.get<{ id: string }>(
+    "SELECT id FROM trips WHERE status = 'Published' ORDER BY departure_date ASC LIMIT 1"
+  );
+  const featuredTrip = nextTripRow ? await getLiveTripById(db, nextTripRow.id) : null;
+  const rendered = buildNewsletterWelcomeEmail({
+    fullName: params.fullName,
+    email: params.email,
+    settings,
+    featuredTrip
+  });
+  const unsubscribeUrl = buildUnsubscribeUrl(params.email);
+
+  return deliverEmail({
+    to: params.email,
+    replyTo: settings.contactEmail || undefined,
+    subject: rendered.subject,
+    html: rendered.html,
+    text: rendered.text,
+    headers: {
+      'List-Unsubscribe': `<${unsubscribeUrl}>`,
+      'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click'
+    },
+    maxAttempts: 2
+  });
 }

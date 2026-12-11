@@ -50,6 +50,10 @@
 - **Purpose:** Permanent traveler & marketing audience database auto-populated from bookings and footer newsletter subscriptions.
 - **Columns:** `id`, `full_name`, `email` (UNIQUE, case-insensitive), `phone_number`, `source` (`booking` | `newsletter`), `marketing_opt_in` (INTEGER 0/1), `trips_count` (INTEGER), `last_trip_id`, `last_trip_title`, `tags_json`, `created_at`, `updated_at`.
 
+#### `email_campaigns` *(Live — V4 Marketing Studio)*
+- **Purpose:** Audit log of marketing email blasts sent from Admin → Audience.
+- **Columns:** `id`, `template_type` (`trip_launch` | `last_call` | `past_trip_story` | `custom_announcement`), `subject`, `preheader`, `trip_id`, `past_trip_id`, `segment`, `destination_filter`, `headline`, `custom_message`, `cta_label`, `cta_url`, `recipients_count`, `sent_count`, `failed_count`, `sent_by`, `created_at`.
+
 #### `payment_transactions` *(Live — V5)*
 - **Purpose:** Ledger of full or partial customer payments linked to bookings and trips.
 - **Columns:** `id`, `booking_id` (FK → `bookings.id` ON DELETE CASCADE), `booking_reference`, `customer_name`, `trip_id`, `trip_title`, `amount`, `payment_date`, `payment_method`, `reference_number`, `notes`, `recorded_by`, `created_at`.

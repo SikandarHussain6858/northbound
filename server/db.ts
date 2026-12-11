@@ -272,6 +272,26 @@ export async function initDatabase(dbPath?: string): Promise<AppDatabase> {
       updated_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS email_campaigns (
+      id TEXT PRIMARY KEY,
+      template_type TEXT NOT NULL,
+      subject TEXT NOT NULL,
+      preheader TEXT,
+      trip_id TEXT,
+      past_trip_id TEXT,
+      segment TEXT NOT NULL,
+      destination_filter TEXT,
+      headline TEXT,
+      custom_message TEXT,
+      cta_label TEXT,
+      cta_url TEXT,
+      recipients_count INTEGER NOT NULL DEFAULT 0,
+      sent_count INTEGER NOT NULL DEFAULT 0,
+      failed_count INTEGER NOT NULL DEFAULT 0,
+      sent_by TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS payment_transactions (
       id TEXT PRIMARY KEY,
       booking_id TEXT NOT NULL REFERENCES bookings(id) ON DELETE CASCADE,

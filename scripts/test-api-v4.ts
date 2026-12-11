@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { createApp } from '../server/index.js';
+import { signUnsubscribeToken } from '../server/services/emailTemplates.js';
 
 async function run(): Promise<void> {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'northbound-test-v4-'));
@@ -119,6 +120,119 @@ async function run(): Promise<void> {
     assert.equal(campData.ok, true);
     assert.ok(campData.sentCount >= 2);
     console.log('✓ POST /api/admin/campaigns/trip-launch sent to opted-in audience');
+
+    // 6. Campaign preview renders deep link, WhatsApp share link & escapes HTML
+    const previewRes = await fetch(`${baseUrl}/admin/campaigns/preview`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        templateType: 'last_call',
+        tripId: trip.id,
+        segment: 'newsletter',
+        customMessage: '<script>alert("xss")</script> Grab the last seat!'
+      })
+    });
+    assert.equal(previewRes.status, 200);
+    const previewData = (await previewRes.json()) as {
+      html: string;
+      subject: string;
+      recipientsCount: number;
+    };
+    assert.ok(previewData.html.includes(`/?trip=${trip.id}`));
+    assert.ok(previewData.html.includes('wa.me/'));
+    assert.ok(!previewData.html.includes('<script>alert'));
+    assert.ok(previewData.html.includes('&lt;script&gt;'));
+    assert.equal(previewData.recipientsCount, 1);
+    console.log('✓ POST /api/admin/campaigns/preview renders deep link, WhatsApp CTA & escapes HTML');
+
+    // 7. Test send succeeds without creating a campaign history row
+    const historyBeforeRes = await fetch(`${baseUrl}/admin/campaigns`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    assert.equal(historyBeforeRes.status, 200);
+    const historyBefore = ((await historyBeforeRes.json()) as { campaigns: unknown[] }).campaigns.length;
+
+    const testRes = await fetch(`${baseUrl}/admin/campaigns/test`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        templateType: 'custom_announcement',
+        subject: 'Winter Dispatch',
+        headline: 'Winter Routes Ready',
+        customMessage: 'Test message body',
+        testEmail: 'qa@northbound.pk'
+      })
+    });
+    assert.equal(testRes.status, 200);
+    const testData = (await testRes.json()) as { ok: boolean; to: string };
+    assert.equal(testData.ok, true);
+    assert.equal(testData.to, 'qa@northbound.pk');
+
+    const historyAfterTestRes = await fetch(`${baseUrl}/admin/campaigns`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    const historyAfterTest = ((await historyAfterTestRes.json()) as { campaigns: unknown[] }).campaigns.length;
+    assert.equal(historyAfterTest, historyBefore);
+    console.log('✓ POST /api/admin/campaigns/test delivers without logging broadcast history');
+
+    // 8. Segmented send logs to campaign history
+    const sendRes = await fetch(`${baseUrl}/admin/campaigns/send`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        templateType: 'trip_launch',
+        tripId: trip.id,
+        segment: 'newsletter',
+        customMessage: 'Newsletter-only early access!'
+      })
+    });
+    assert.equal(sendRes.status, 200);
+    const sendData = (await sendRes.json()) as { ok: boolean; sentCount: number; recipientsCount: number };
+    assert.equal(sendData.ok, true);
+    assert.equal(sendData.recipientsCount, 1);
+    assert.equal(sendData.sentCount, 1);
+
+    const historyAfterSendRes = await fetch(`${baseUrl}/admin/campaigns`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    const historyAfterSend = ((await historyAfterSendRes.json()) as { campaigns: unknown[] }).campaigns.length;
+    assert.equal(historyAfterSend, historyBefore + 1);
+    console.log('✓ POST /api/admin/campaigns/send targets segment & records campaign history');
+
+    // 9. One-click unsubscribe opts out contact & resubscribe restores opt-in
+    const unsubToken = signUnsubscribeToken('newsletter.fan@example.com');
+    const unsubRes = await fetch(`${baseUrl}/unsubscribe?token=${encodeURIComponent(unsubToken)}`);
+    assert.equal(unsubRes.status, 200);
+
+    const afterUnsubPreview = await fetch(`${baseUrl}/admin/campaigns/preview`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        templateType: 'trip_launch',
+        tripId: trip.id,
+        segment: 'newsletter'
+      })
+    });
+    const afterUnsubData = (await afterUnsubPreview.json()) as { recipientsCount: number };
+    assert.equal(afterUnsubData.recipientsCount, 0);
+
+    const resubRes = await fetch(`${baseUrl}/unsubscribe/resubscribe?token=${encodeURIComponent(unsubToken)}`, {
+      method: 'POST'
+    });
+    assert.equal(resubRes.status, 200);
+
+    const afterResubPreview = await fetch(`${baseUrl}/admin/campaigns/preview`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        templateType: 'trip_launch',
+        tripId: trip.id,
+        segment: 'newsletter'
+      })
+    });
+    const afterResubData = (await afterResubPreview.json()) as { recipientsCount: number };
+    assert.equal(afterResubData.recipientsCount, 1);
+    console.log('✓ GET /api/unsubscribe & POST /api/unsubscribe/resubscribe verified');
 
     console.log('\nAll Version 4 API integration tests passed!');
   } finally {

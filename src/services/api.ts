@@ -16,6 +16,48 @@ export const PAST_TRIPS_REFRESH_EVENT = 'northbound-past-trips-refresh';
 export const SETTINGS_REFRESH_EVENT = 'northbound-settings-refresh';
 export const AUTH_EXPIRED_EVENT = 'northbound-auth-expired';
 
+export type CampaignTemplateType =
+  | 'trip_launch'
+  | 'last_call'
+  | 'past_trip_story'
+  | 'custom_announcement';
+
+export interface EmailCampaignRecord {
+  id: string;
+  templateType: CampaignTemplateType | string;
+  subject: string;
+  preheader?: string;
+  tripId?: string;
+  pastTripId?: string;
+  segment: string;
+  destinationFilter?: string;
+  headline?: string;
+  customMessage?: string;
+  ctaLabel?: string;
+  ctaUrl?: string;
+  recipientsCount: number;
+  sentCount: number;
+  failedCount: number;
+  sentBy: string;
+  createdAt: string;
+}
+
+export interface CampaignPayload {
+  templateType: CampaignTemplateType;
+  tripId?: string;
+  pastTripId?: string;
+  segment?: 'all' | 'travelers' | 'newsletter' | 'opted_in';
+  destination?: string;
+  search?: string;
+  subject?: string;
+  preheader?: string;
+  eyebrow?: string;
+  headline?: string;
+  customMessage?: string;
+  ctaLabel?: string;
+  ctaUrl?: string;
+}
+
 export class ApiError extends Error {
   status: number;
   constructor(status: number, message: string) {
@@ -475,6 +517,58 @@ export const api = {
       {
         method: 'POST',
         body: JSON.stringify({ tripId, message })
+      },
+      true
+    );
+  },
+
+  async getAdminCampaigns(): Promise<{ campaigns: EmailCampaignRecord[] }> {
+    return request<{ campaigns: EmailCampaignRecord[] }>('/admin/campaigns', {}, true);
+  },
+
+  async previewCampaign(payload: CampaignPayload): Promise<{
+    templateType: CampaignTemplateType;
+    subject: string;
+    preheader: string;
+    html: string;
+    text: string;
+    recipientsCount: number;
+  }> {
+    return request(
+      '/admin/campaigns/preview',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      },
+      true
+    );
+  },
+
+  async sendTestCampaign(
+    payload: CampaignPayload & { testEmail?: string }
+  ): Promise<{ ok: boolean; to: string; status: string; provider: string; error?: string }> {
+    return request(
+      '/admin/campaigns/test',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      },
+      true
+    );
+  },
+
+  async sendCampaign(payload: CampaignPayload): Promise<{
+    ok: boolean;
+    campaign: EmailCampaignRecord;
+    recipientsCount: number;
+    sentCount: number;
+    failedCount: number;
+  }> {
+    return request(
+      '/admin/campaigns/send',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload)
       },
       true
     );

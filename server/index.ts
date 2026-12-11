@@ -10,6 +10,7 @@ import { createPublicBookingsRouter, createAdminBookingsRouter } from './routes/
 import { createAuthRouter } from './routes/auth.js';
 import {
   createPublicSubscribersRouter,
+  createPublicUnsubscribeRouter,
   createAdminCustomersRouter,
   createAdminCampaignsRouter
 } from './routes/customers.js';
@@ -75,6 +76,7 @@ export async function createApp(dbPath?: string) {
   app.use('/api/trips', createTripsRouter(db));
   app.use('/api/bookings', createPublicBookingsRouter(db));
   app.use('/api/subscribers', createPublicSubscribersRouter(db));
+  app.use('/api/unsubscribe', createPublicUnsubscribeRouter(db));
   app.use('/api/settings', createPublicSettingsRouter(db));
   app.use('/api/media', createPublicMediaRouter(db));
   app.use('/api/past-trips', createPublicPastTripsRouter(db));
