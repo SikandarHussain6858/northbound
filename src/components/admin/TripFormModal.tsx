@@ -124,6 +124,45 @@ const QUESTION_PRESETS: {
     type: 'long_text',
     required: false,
     placeholder: 'Mention any previous treks or medical conditions...'
+  },
+  {
+    label: 'Gender',
+    type: 'multiple_choice',
+    required: true,
+    options: ['Male', 'Female', 'Prefer not to say']
+  },
+  {
+    label: 'Age',
+    type: 'short_text',
+    required: true,
+    placeholder: 'e.g. 24'
+  },
+  {
+    label: 'Group Name',
+    type: 'short_text',
+    required: false,
+    placeholder: 'e.g. Solo Traveler or Friends Group Name'
+  },
+  {
+    label: 'Anything You Want Us to Know',
+    type: 'long_text',
+    required: false,
+    placeholder: 'Any medical conditions, preferences, or notes for our team...'
+  },
+  {
+    label: 'How You Got to Know About Us',
+    type: 'dropdown',
+    required: false,
+    options: [
+      'Instagram',
+      'Friend / Family Referral',
+      'WhatsApp',
+      'Facebook',
+      'TikTok',
+      'Google / Website',
+      'Returning Traveler',
+      'Other'
+    ]
   }
 ];
 
@@ -265,11 +304,7 @@ export const TripFormModal: React.FC<TripFormModalProps> = ({
   const [itinerary, setItinerary] = useState<TripItineraryDay[]>(
     initialTrip?.itinerary && initialTrip.itinerary.length > 0
       ? initialTrip.itinerary
-      : [
-          { day: 1, title: 'Departure from Islamabad', description: 'Scenic mountain drive via Hazara Motorway with meal stops.' },
-          { day: 2, title: 'Arrival at Destination', description: 'Check-in at boutique hotel and local orientation walk.' },
-          { day: 3, title: 'Main Expedition & Exploration', description: 'Guided tour of valleys, lakes, and heritage sites.' }
-        ]
+      : [{ day: 1, title: '', description: '' }]
   );
 
   const [included, setIncluded] = useState<string[]>(
@@ -393,11 +428,7 @@ export const TripFormModal: React.FC<TripFormModalProps> = ({
     setItinerary(
       initialTrip?.itinerary && initialTrip.itinerary.length > 0
         ? initialTrip.itinerary
-        : [
-            { day: 1, title: 'Departure from Islamabad', description: 'Scenic mountain drive via Hazara Motorway with meal stops.' },
-            { day: 2, title: 'Arrival at Destination', description: 'Check-in at boutique hotel and local orientation walk.' },
-            { day: 3, title: 'Main Expedition & Exploration', description: 'Guided tour of valleys, lakes, and heritage sites.' }
-          ]
+        : [{ day: 1, title: '', description: '' }]
     );
     setIncluded(
       initialTrip?.included && initialTrip.included.length > 0
@@ -1576,13 +1607,20 @@ export const TripFormModal: React.FC<TripFormModalProps> = ({
                           className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs sm:text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-slate-900/30"
                         />
 
-                        <textarea
-                          rows={2}
-                          value={day.description}
-                          onChange={(e) => updateItineraryDay(idx, 'description', e.target.value)}
-                          placeholder="Day activity highlights..."
-                          className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-slate-900/30"
-                        />
+                        <div className="space-y-1">
+                          <textarea
+                            rows={5}
+                            value={day.description}
+                            onChange={(e) => updateItineraryDay(idx, 'description', e.target.value)}
+                            placeholder={
+                              'Enter schedule line by line, e.g.:\n06:00 AM – Departure from Islamabad\n09:30 AM – Refreshment stop\n12:00 PM – Arrival & activities'
+                            }
+                            className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-slate-900/30 leading-relaxed"
+                          />
+                          <p className="text-[11px] text-slate-500">
+                            One activity or timestamp per line — displayed line by line on the trip page.
+                          </p>
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -1673,24 +1711,37 @@ export const TripFormModal: React.FC<TripFormModalProps> = ({
                     </div>
                   )}
 
-                  {/* Quick Question Presets */}
+                  {/* Question Bank */}
                   <div className="bg-white p-3.5 rounded-xl border border-slate-200/80 space-y-2">
                     <div className="flex items-center space-x-1.5 text-[11px] font-semibold text-slate-700">
                       <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-                      <span>Quick Field Templates:</span>
+                      <span>Question Bank (Click to Add):</span>
                     </div>
                     <div className="flex flex-wrap gap-1.5">
-                      {QUESTION_PRESETS.map((preset, idx) => (
-                        <button
-                          key={idx}
-                          type="button"
-                          onClick={() => addCustomQuestion(preset)}
-                          className="text-[11px] font-medium bg-slate-100 hover:bg-slate-200 text-slate-800 px-2.5 py-1 rounded-lg border border-slate-200 transition-colors inline-flex items-center space-x-1"
-                        >
-                          <Plus className="w-3 h-3 text-slate-500" />
-                          <span>{preset.label}</span>
-                        </button>
-                      ))}
+                      {QUESTION_PRESETS.map((preset, idx) => {
+                        const alreadyAdded = customFields.some(
+                          (f) => f.label.trim().toLowerCase() === preset.label.trim().toLowerCase()
+                        );
+                        return (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => addCustomQuestion(preset)}
+                            className={`text-[11px] font-medium px-2.5 py-1 rounded-lg border transition-colors inline-flex items-center space-x-1 ${
+                              alreadyAdded
+                                ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200'
+                                : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-200'
+                            }`}
+                          >
+                            {alreadyAdded ? (
+                              <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                            ) : (
+                              <Plus className="w-3 h-3 text-slate-500" />
+                            )}
+                            <span>{preset.label}</span>
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
 

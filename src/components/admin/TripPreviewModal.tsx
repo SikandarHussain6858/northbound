@@ -18,6 +18,7 @@ import {
   ChevronRight
 } from 'lucide-react';
 import type { Trip } from '../../types/trip';
+import { ItineraryDayCard } from '../../utils/itineraryUtils';
 
 interface TripPreviewModalProps {
   isOpen: boolean;
@@ -294,17 +295,9 @@ export const TripPreviewModal: React.FC<TripPreviewModalProps> = ({
           {itinerary.length > 0 && (
             <div className="p-6 space-y-3">
               <h3 className="font-volkhov font-bold text-lg text-[#0F162A]">Itinerary</h3>
-              <div className="space-y-2.5">
+              <div className="space-y-3">
                 {itinerary.map((day) => (
-                  <div
-                    key={day.day}
-                    className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/70"
-                  >
-                    <div className="text-xs font-bold text-[#0F162A]">
-                      Day {day.day}: {day.title}
-                    </div>
-                    <p className="text-xs text-slate-600 mt-1">{day.description}</p>
-                  </div>
+                  <ItineraryDayCard key={day.day} day={day} />
                 ))}
               </div>
             </div>
