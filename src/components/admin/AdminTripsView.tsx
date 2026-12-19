@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Plus,
   Search,
@@ -18,7 +18,11 @@ import {
 } from 'lucide-react';
 import { api, ApiError } from '../../services/api';
 import { Trip, TripStatus } from '../../types/trip';
-import { TripFormModal } from './TripFormModal';
+import {
+  TripFormModal,
+  ACTIVE_TRIP_DRAFT_STORAGE_KEY,
+  clearActiveTripDraftPointer
+} from './TripFormModal';
 import { TripPreviewModal } from './TripPreviewModal';
 import { RowActionMenu, type RowActionItem } from './RowActionMenu';
 
@@ -30,7 +34,11 @@ export const AdminTripsView: React.FC = () => {
   // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingTrip, setEditingTrip] = useState<Trip | null>(null);
+  const [modalSessionKey, setModalSessionKey] = useState(0);
+  const [initialModalStep, setInitialModalStep] = useState<1 | 2 | 3 | 4 | 5>(1);
+  const [restoredFromRefresh, setRestoredFromRefresh] = useState(false);
   const [previewTrip, setPreviewTrip] = useState<Trip | null>(null);
+  const checkedResumeRef = useRef(false);
 
   // Deletion Confirmation Modal State
   const [deleteCandidate, setDeleteCandidate] = useState<Trip | null>(null);
@@ -41,6 +49,34 @@ export const AdminTripsView: React.FC = () => {
     try {
       const data = await api.getAdminTrips();
       setTrips(data);
+
+      if (!checkedResumeRef.current) {
+        checkedResumeRef.current = true;
+        try {
+          const rawPointer = sessionStorage.getItem(ACTIVE_TRIP_DRAFT_STORAGE_KEY);
+          if (rawPointer) {
+            const parsed = JSON.parse(rawPointer) as { tripId?: string; step?: number };
+            const matchedDraft = parsed?.tripId
+              ? data.find((t) => t.id === parsed.tripId && t.status === 'Draft')
+              : undefined;
+            if (matchedDraft) {
+              const safeStep =
+                parsed.step && parsed.step >= 1 && parsed.step <= 5
+                  ? (parsed.step as 1 | 2 | 3 | 4 | 5)
+                  : 1;
+              setEditingTrip(matchedDraft);
+              setInitialModalStep(safeStep);
+              setRestoredFromRefresh(true);
+              setModalSessionKey((k) => k + 1);
+              setIsModalOpen(true);
+            } else {
+              clearActiveTripDraftPointer();
+            }
+          }
+        } catch {
+          clearActiveTripDraftPointer();
+        }
+      }
     } catch (err) {
       showNotice(err instanceof Error ? err.message : 'Failed to load trips.');
     }
@@ -60,26 +96,45 @@ export const AdminTripsView: React.FC = () => {
   });
 
   const handleCreateNew = () => {
+    clearActiveTripDraftPointer();
     setEditingTrip(null);
+    setInitialModalStep(1);
+    setRestoredFromRefresh(false);
+    setModalSessionKey((k) => k + 1);
     setIsModalOpen(true);
   };
 
   const handleEdit = (trip: Trip) => {
     setEditingTrip(trip);
+    setInitialModalStep(1);
+    setRestoredFromRefresh(false);
+    setModalSessionKey((k) => k + 1);
     setIsModalOpen(true);
   };
 
-  const handleSaveTrip = async (saved: Trip) => {
+  const handleDraftSynced = useCallback((savedDraft: Trip) => {
+    setTrips((prev) => {
+      const exists = prev.some((t) => t.id === savedDraft.id);
+      return exists
+        ? prev.map((t) => (t.id === savedDraft.id ? savedDraft : t))
+        : [savedDraft, ...prev];
+    });
+  }, []);
+
+  const handleSaveTrip = async (saved: Trip, persistedTripId?: string | null) => {
     try {
-      if (editingTrip) {
-        await api.updateAdminTrip(editingTrip.id, saved);
+      const targetId = persistedTripId || editingTrip?.id;
+      if (targetId) {
+        await api.updateAdminTrip(targetId, saved);
       } else {
         await api.createAdminTrip(saved);
       }
       await loadTrips();
       showNotice(`Trip "${saved.title}" successfully saved and synchronized!`);
     } catch (err) {
-      showNotice(err instanceof Error ? err.message : 'Failed to save trip.');
+      const msg = err instanceof Error ? err.message : 'Failed to save trip.';
+      showNotice(msg);
+      throw err instanceof Error ? err : new Error(msg);
     }
   };
 
@@ -337,7 +392,7 @@ export const AdminTripsView: React.FC = () => {
                       {/* Trip Identity & Dates */}
                       <td className="px-5 py-4">
                         <div className="flex items-center space-x-3.5">
-                          <div className="w-12 h-12 rounded-xl bg-slate-100 flex-shrink-0 border border-slate-200/60 overflow-hidden">
+                          <div className="w-11 h-14 rounded-xl bg-slate-900 flex-shrink-0 border border-slate-200/60 overflow-hidden">
                             {trip.image && (
                               <img
                                 src={trip.image}
@@ -345,7 +400,7 @@ export const AdminTripsView: React.FC = () => {
                                 onError={(e) => {
                                   e.currentTarget.style.display = 'none';
                                 }}
-                                className="w-full h-full object-cover"
+                                className="w-full h-full object-contain"
                               />
                             )}
                           </div>
@@ -431,11 +486,14 @@ export const AdminTripsView: React.FC = () => {
 
       {/* Trip Form Modal */}
       <TripFormModal
-        key={editingTrip?.id ?? (isModalOpen ? 'new-trip' : 'closed')}
+        key={modalSessionKey}
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
         onSave={handleSaveTrip}
+        onDraftSynced={handleDraftSynced}
         initialTrip={editingTrip}
+        initialStep={initialModalStep}
+        restoredFromRefresh={restoredFromRefresh}
       />
 
       {/* Trip Preview Modal */}

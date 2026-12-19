@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Calendar, Users, MapPin, ArrowRight, Compass, Images } from 'lucide-react';
+import { Calendar, Users, MapPin, ArrowRight, Compass, Images, ChevronLeft, ChevronRight } from 'lucide-react';
 import { usePublicTrips } from '../services/api';
 
 import type { Trip } from '../types/trip';
@@ -11,6 +11,7 @@ interface UpcomingTripsProps {
 
 export const UpcomingTrips: React.FC<UpcomingTripsProps> = ({ onBookTrip, onSelectTrip }) => {
   const [selectedFilter, setSelectedFilter] = useState<'all' | 'autumn-winter' | 'spring-summer'>('all');
+  const [activeSlideByTrip, setActiveSlideByTrip] = useState<Record<string, number>>({});
   const { trips: allTrips, loading, error, refreshTrips } = usePublicTrips();
 
   const publishedTrips = allTrips.filter((t) => t.status === 'Published');
@@ -119,86 +120,150 @@ export const UpcomingTrips: React.FC<UpcomingTripsProps> = ({ onBookTrip, onSele
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-8 lg:gap-10">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-7 lg:gap-8">
           {filteredTrips.map((trip) => {
-            const extraPhotos = (trip.additionalImages || []).filter(
-              (u) => typeof u === 'string' && u.trim() && u.trim() !== trip.image
-            );
-            const secondaryPhoto = extraPhotos[0];
-            const totalPhotos = (trip.image ? 1 : 0) + extraPhotos.length;
+            const seen = new Set<string>();
+            const allPhotos: string[] = [];
+            for (const url of [trip.image, ...(trip.additionalImages || [])]) {
+              if (typeof url === 'string' && url.trim() && !seen.has(url.trim())) {
+                seen.add(url.trim());
+                allPhotos.push(url.trim());
+              }
+            }
+            const rawIdx = activeSlideByTrip[trip.id] ?? 0;
+            const currentIdx = allPhotos.length > 0 ? Math.min(rawIdx, allPhotos.length - 1) : 0;
+            const activePhoto = allPhotos[currentIdx] || trip.image;
+
             return (
               <article
                 key={trip.id}
                 className="group bg-white rounded-3xl overflow-hidden border border-slate-200/80 shadow-sm hover:shadow-xl transition-shadow duration-300 flex flex-col justify-between"
               >
-                {/* Photo-Led Header with Secondary Photo Reveal on Hover */}
-                <div className="relative w-full h-[280px] sm:h-[310px] overflow-hidden bg-slate-900">
-                  {trip.image && (
-                    <img
-                      src={trip.image}
-                      alt={trip.title}
-                      onError={(e) => {
-                        e.currentTarget.style.display = 'none';
-                      }}
-                      className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
-                    />
+                {/* Instagram-friendly 4:5 uncropped cover photo frame */}
+                <div
+                  onClick={() => {
+                    if (onSelectTrip) {
+                      onSelectTrip(trip);
+                    } else {
+                      onBookTrip?.(trip.title, trip.formattedPrice || trip.price || 'PKR 89,000');
+                    }
+                  }}
+                  className="relative w-full aspect-[4/5] overflow-hidden bg-slate-950 cursor-pointer"
+                >
+                  {activePhoto && (
+                    <>
+                      <img
+                        src={activePhoto}
+                        alt=""
+                        aria-hidden="true"
+                        className="absolute inset-0 w-full h-full object-cover scale-110 blur-2xl opacity-55 brightness-75 pointer-events-none"
+                      />
+                      <img
+                        src={activePhoto}
+                        alt={`${trip.title} photo ${currentIdx + 1}`}
+                        onError={(e) => {
+                          e.currentTarget.style.display = 'none';
+                        }}
+                        className="relative z-10 w-full h-full object-contain transition-transform duration-500 group-hover:scale-[1.02]"
+                      />
+                    </>
                   )}
-                  {secondaryPhoto && secondaryPhoto !== trip.image && (
-                    <img
-                      src={secondaryPhoto}
-                      alt={`${trip.title} alternate view`}
-                      onError={(e) => {
-                        e.currentTarget.style.display = 'none';
-                      }}
-                      className="absolute inset-0 w-full h-full object-cover opacity-0 group-hover:opacity-100 transition-opacity duration-500"
-                    />
+
+                  {allPhotos.length > 1 && (
+                    <>
+                      <div className="absolute top-3.5 left-3.5 z-20 backdrop-blur-md bg-[#0F162A]/80 text-white text-[11px] font-semibold px-2.5 py-1 rounded-full inline-flex items-center space-x-1">
+                        <Images className="w-3 h-3" />
+                        <span>
+                          {currentIdx + 1} / {allPhotos.length}
+                        </span>
+                      </div>
+
+                      <button
+                        type="button"
+                        aria-label="Previous photo"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setActiveSlideByTrip((prev) => ({
+                            ...prev,
+                            [trip.id]: (currentIdx - 1 + allPhotos.length) % allPhotos.length
+                          }));
+                        }}
+                        className="absolute left-2.5 top-1/2 -translate-y-1/2 z-20 p-1.5 rounded-full bg-black/55 hover:bg-black/80 text-white transition-colors"
+                      >
+                        <ChevronLeft className="w-4 h-4" />
+                      </button>
+
+                      <button
+                        type="button"
+                        aria-label="Next photo"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setActiveSlideByTrip((prev) => ({
+                            ...prev,
+                            [trip.id]: (currentIdx + 1) % allPhotos.length
+                          }));
+                        }}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 z-20 p-1.5 rounded-full bg-black/55 hover:bg-black/80 text-white transition-colors"
+                      >
+                        <ChevronRight className="w-4 h-4" />
+                      </button>
+
+                      <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 flex items-center space-x-1.5 bg-black/45 backdrop-blur-sm px-2.5 py-1 rounded-full">
+                        {allPhotos.map((_, dotIdx) => (
+                          <button
+                            key={dotIdx}
+                            type="button"
+                            aria-label={`View photo ${dotIdx + 1}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setActiveSlideByTrip((prev) => ({ ...prev, [trip.id]: dotIdx }));
+                            }}
+                            className={`h-1.5 rounded-full transition-all ${
+                              dotIdx === currentIdx ? 'w-4 bg-white' : 'w-1.5 bg-white/55 hover:bg-white/85'
+                            }`}
+                          />
+                        ))}
+                      </div>
+                    </>
                   )}
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/15 to-transparent" />
-
-                  {totalPhotos > 1 && (
-                    <div className="absolute top-4 left-4 backdrop-blur-md bg-[#0F162A]/80 text-white text-xs font-semibold px-2.5 py-1.5 rounded-full inline-flex items-center space-x-1.5">
-                      <Images className="w-3.5 h-3.5" />
-                      <span>{totalPhotos} photos</span>
-                    </div>
-                  )}
-
-                  <div
-                    className={`absolute top-4 right-4 backdrop-blur-md text-white text-xs font-semibold px-3 py-1.5 rounded-full ${
-                      trip.registrationOpen === false
-                        ? 'bg-amber-900/90'
-                        : !trip.unlimitedCapacity && (trip.spotsLeft ?? 0) <= 0
-                        ? 'bg-rose-900/90'
-                        : 'bg-[#0F162A]/85'
-                    }`}
-                  >
-                    {trip.registrationOpen === false
-                      ? 'Registration Closed'
-                      : !trip.unlimitedCapacity && (trip.spotsLeft ?? 0) <= 0
-                      ? 'Sold Out'
-                      : !trip.unlimitedCapacity && trip.spotsLeft !== null
-                      ? `${trip.spotsLeft} seats left`
-                      : 'Open Registration'}
-                  </div>
-
-                  <div className="absolute bottom-4 left-5 right-5 flex items-end justify-between text-white gap-4">
-                    <div className="flex items-center space-x-1.5 text-xs sm:text-sm font-medium min-w-0">
-                      <MapPin className="w-4 h-4 text-slate-200 shrink-0" />
-                      <span className="truncate">{trip.location}</span>
-                    </div>
-                    <div className="text-right shrink-0">
-                      <span className="font-volkhov font-bold text-xl sm:text-2xl text-white">
-                        {trip.formattedPrice || trip.price}
-                      </span>
-                    </div>
-                  </div>
                 </div>
 
                 {/* Clean Card Body */}
-                <div className="p-6 sm:p-7 flex flex-col flex-1 justify-between">
+                <div className="p-5 sm:p-6 flex flex-col flex-1 justify-between">
                   <div>
-                    <h3 className="font-volkhov font-bold text-xl sm:text-2xl text-[#0F162A] mb-3">
-                      {trip.title}
-                    </h3>
+                    <div className="flex items-center justify-between gap-2 mb-2.5">
+                      <div className="flex items-center space-x-1.5 text-xs font-medium text-slate-600 min-w-0">
+                        <MapPin className="w-3.5 h-3.5 text-[#0F162A] shrink-0" />
+                        <span className="truncate">{trip.location}</span>
+                      </div>
+
+                      <span
+                        className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full shrink-0 ${
+                          trip.registrationOpen === false
+                            ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                            : !trip.unlimitedCapacity && (trip.spotsLeft ?? 0) <= 0
+                            ? 'bg-rose-50 text-rose-800 border border-rose-200'
+                            : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                        }`}
+                      >
+                        {trip.registrationOpen === false
+                          ? 'Registration Closed'
+                          : !trip.unlimitedCapacity && (trip.spotsLeft ?? 0) <= 0
+                          ? 'Sold Out'
+                          : !trip.unlimitedCapacity && trip.spotsLeft !== null
+                          ? `${trip.spotsLeft} seats left`
+                          : 'Open Registration'}
+                      </span>
+                    </div>
+
+                    <div className="flex items-baseline justify-between gap-3 mb-3">
+                      <h3 className="font-volkhov font-bold text-lg sm:text-xl text-[#0F162A] leading-snug">
+                        {trip.title}
+                      </h3>
+                      <span className="font-volkhov font-bold text-base sm:text-lg text-[#0F162A] shrink-0">
+                        {trip.formattedPrice || trip.price}
+                      </span>
+                    </div>
 
                     <div className="flex flex-wrap items-center gap-y-2 gap-x-5 text-xs sm:text-sm text-[#475569] mb-5 pb-4 border-b border-slate-100">
                       <span className="flex items-center space-x-1.5 font-medium">

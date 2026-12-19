@@ -108,18 +108,25 @@ export const TripPreviewModal: React.FC<TripPreviewModalProps> = ({
         {/* Scrollable Preview Content */}
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain divide-y divide-slate-100">
           {/* Hero Cover */}
-          <div className="relative h-64 sm:h-80 bg-slate-900">
+          <div className="relative w-full h-[360px] sm:h-[480px] bg-slate-950 overflow-hidden flex items-center justify-center">
             {activePhoto && (
-              <img
-                src={activePhoto}
-                alt={`${trip.title || 'Trip Cover'} photo ${safePhotoIndex + 1}`}
-                onError={(e) => {
-                  e.currentTarget.style.display = 'none';
-                }}
-                className="w-full h-full object-cover transition-opacity duration-300"
-              />
+              <>
+                <img
+                  src={activePhoto}
+                  alt=""
+                  aria-hidden="true"
+                  className="absolute inset-0 w-full h-full object-cover scale-110 blur-2xl opacity-50 brightness-75 pointer-events-none"
+                />
+                <img
+                  src={activePhoto}
+                  alt={`${trip.title || 'Trip Cover'} photo ${safePhotoIndex + 1}`}
+                  onError={(e) => {
+                    e.currentTarget.style.display = 'none';
+                  }}
+                  className="relative z-10 w-full h-full object-contain transition-opacity duration-300"
+                />
+              </>
             )}
-            <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/30 to-transparent pointer-events-none" />
 
             {allPhotos.length > 1 && (
               <>
@@ -129,7 +136,7 @@ export const TripPreviewModal: React.FC<TripPreviewModalProps> = ({
                     setActivePhotoIndex((prev) => (prev - 1 + allPhotos.length) % allPhotos.length)
                   }
                   aria-label="Previous cover photo"
-                  className="absolute left-3 top-1/2 -translate-y-1/2 z-10 p-2 rounded-full bg-black/50 hover:bg-black/75 text-white transition-colors"
+                  className="absolute left-3 top-1/2 -translate-y-1/2 z-20 p-2 rounded-full bg-black/55 hover:bg-black/80 text-white transition-colors"
                 >
                   <ChevronLeft className="w-5 h-5" />
                 </button>
@@ -137,45 +144,15 @@ export const TripPreviewModal: React.FC<TripPreviewModalProps> = ({
                   type="button"
                   onClick={() => setActivePhotoIndex((prev) => (prev + 1) % allPhotos.length)}
                   aria-label="Next cover photo"
-                  className="absolute right-3 top-1/2 -translate-y-1/2 z-10 p-2 rounded-full bg-black/50 hover:bg-black/75 text-white transition-colors"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 z-20 p-2 rounded-full bg-black/55 hover:bg-black/80 text-white transition-colors"
                 >
                   <ChevronRight className="w-5 h-5" />
                 </button>
-              </>
-            )}
-
-            <div className="absolute top-4 left-4 flex items-center space-x-2">
-              <span className="px-3 py-1 rounded-full bg-white/90 text-[#0F162A] text-xs font-semibold">
-                {trip.status || 'Draft'}
-              </span>
-              {trip.badge && (
-                <span className="px-3 py-1 rounded-full bg-amber-500 text-white text-xs font-semibold">
-                  {trip.badge}
-                </span>
-              )}
-              {allPhotos.length > 1 && (
-                <span className="px-2.5 py-1 rounded-full bg-black/60 backdrop-blur-sm text-white text-[11px] font-semibold">
+                <span className="absolute top-4 left-4 z-20 px-2.5 py-1 rounded-full bg-black/60 backdrop-blur-sm text-white text-[11px] font-semibold">
                   {safePhotoIndex + 1} / {allPhotos.length}
                 </span>
-              )}
-            </div>
-            <div className="absolute bottom-5 left-6 right-6 text-white flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-              <div>
-                <div className="flex items-center space-x-1.5 text-xs text-slate-200 mb-1">
-                  <MapPin className="w-3.5 h-3.5" />
-                  <span>{trip.destination || trip.location || 'Northern Pakistan'}</span>
-                </div>
-                <h2 className="font-volkhov font-bold text-2xl sm:text-3xl">
-                  {trip.title || 'Untitled Expedition'}
-                </h2>
-              </div>
-              <div className="sm:text-right">
-                <span className="text-[11px] text-slate-300 block">Per Person</span>
-                <span className="font-volkhov font-bold text-2xl">
-                  {trip.formattedPrice || `PKR ${(trip.pricePerPerson || 0).toLocaleString()}`}
-                </span>
-              </div>
-            </div>
+              </>
+            )}
           </div>
 
           {allPhotos.length > 1 && (
@@ -185,7 +162,7 @@ export const TripPreviewModal: React.FC<TripPreviewModalProps> = ({
                   key={`${photoUrl}-${idx}`}
                   type="button"
                   onClick={() => setActivePhotoIndex(idx)}
-                  className={`relative w-14 h-10 rounded-lg overflow-hidden shrink-0 border-2 transition-all ${
+                  className={`relative w-12 aspect-[4/5] rounded-lg overflow-hidden shrink-0 border-2 bg-slate-950 transition-all ${
                     idx === safePhotoIndex
                       ? 'border-white opacity-100 scale-105'
                       : 'border-transparent opacity-60 hover:opacity-90'
@@ -194,12 +171,41 @@ export const TripPreviewModal: React.FC<TripPreviewModalProps> = ({
                   <img
                     src={photoUrl}
                     alt={`Thumbnail ${idx + 1}`}
-                    className="w-full h-full object-cover"
+                    className="w-full h-full object-contain"
                   />
                 </button>
               ))}
             </div>
           )}
+
+          {/* Dedicated Title, Status & Price Bar */}
+          <div className="px-6 py-5 bg-white flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+            <div>
+              <div className="flex flex-wrap items-center gap-2 mb-2">
+                <span className="px-2.5 py-0.5 rounded-full bg-slate-100 text-[#0F162A] text-[11px] font-semibold">
+                  {trip.status || 'Draft'}
+                </span>
+                {trip.badge && (
+                  <span className="px-2.5 py-0.5 rounded-full bg-amber-500 text-white text-[11px] font-semibold">
+                    {trip.badge}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center space-x-1.5 text-xs text-slate-500 mb-1">
+                <MapPin className="w-3.5 h-3.5 text-[#0F162A]" />
+                <span>{trip.destination || trip.location || 'Northern Pakistan'}</span>
+              </div>
+              <h2 className="font-volkhov font-bold text-2xl sm:text-3xl text-[#0F162A]">
+                {trip.title || 'Untitled Expedition'}
+              </h2>
+            </div>
+            <div className="sm:text-right shrink-0">
+              <span className="text-[11px] text-slate-400 block">Per Person</span>
+              <span className="font-volkhov font-bold text-2xl text-[#0F162A]">
+                {trip.formattedPrice || `PKR ${(trip.pricePerPerson || 0).toLocaleString()}`}
+              </span>
+            </div>
+          </div>
 
           {/* Key Metadata Strip */}
           <div className="px-6 py-4 bg-slate-50 grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs">

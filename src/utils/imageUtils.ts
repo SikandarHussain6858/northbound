@@ -2,7 +2,7 @@
  * Utility to process, resize and compress client-side uploaded images into base64 Data URLs
  * to optimize localStorage storage and lightning-fast rendering.
  */
-export async function fileToOptimizedDataUrl(file: File, maxWidth = 1200, quality = 0.8): Promise<string> {
+export async function fileToOptimizedDataUrl(file: File, maxDimension = 1200, quality = 0.8): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
 
@@ -21,10 +21,12 @@ export async function fileToOptimizedDataUrl(file: File, maxWidth = 1200, qualit
       img.onload = () => {
         let width = img.width;
         let height = img.height;
+        const longestEdge = Math.max(width, height);
 
-        if (width > maxWidth) {
-          height = Math.round((height * maxWidth) / width);
-          width = maxWidth;
+        if (longestEdge > maxDimension) {
+          const scale = maxDimension / longestEdge;
+          width = Math.round(width * scale);
+          height = Math.round(height * scale);
         }
 
         const canvas = document.createElement('canvas');

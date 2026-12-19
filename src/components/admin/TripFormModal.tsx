@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import {
   X,
@@ -32,15 +32,50 @@ import {
   TripPolicy,
   CustomFieldType
 } from '../../types/trip';
-import { api } from '../../services/api';
+import { api, SESSION_STORAGE_KEY } from '../../services/api';
+import type { AuthSession } from '../../types/auth';
 import { fileToOptimizedDataUrl } from '../../utils/imageUtils';
 import { TripPreviewModal } from './TripPreviewModal';
+
+export const ACTIVE_TRIP_DRAFT_STORAGE_KEY = 'northbound_active_trip_draft_v1';
+
+export function saveActiveTripDraftPointer(tripId: string, step: 1 | 2 | 3 | 4 | 5): void {
+  try {
+    sessionStorage.setItem(ACTIVE_TRIP_DRAFT_STORAGE_KEY, JSON.stringify({ tripId, step }));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function clearActiveTripDraftPointer(): void {
+  try {
+    sessionStorage.removeItem(ACTIVE_TRIP_DRAFT_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function getAuthTokenForKeepalive(): string | null {
+  try {
+    const raw =
+      sessionStorage.getItem(SESSION_STORAGE_KEY) ||
+      localStorage.getItem(SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as AuthSession;
+    return parsed?.token || null;
+  } catch {
+    return null;
+  }
+}
 
 interface TripFormModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSave: (trip: Trip) => void;
+  onSave: (trip: Trip, persistedTripId?: string | null) => Promise<void> | void;
+  onDraftSynced?: (savedDraft: Trip) => void;
   initialTrip?: Trip | null;
+  initialStep?: 1 | 2 | 3 | 4 | 5;
+  restoredFromRefresh?: boolean;
 }
 
 const QUESTION_PRESETS: {
@@ -145,9 +180,13 @@ export const TripFormModal: React.FC<TripFormModalProps> = ({
   isOpen,
   onClose,
   onSave,
-  initialTrip
+  onDraftSynced,
+  initialTrip,
+  initialStep = 1,
+  restoredFromRefresh = false
 }) => {
   const isEditing = !!initialTrip;
+  const isAutoSaveEnabled = !initialTrip || initialTrip.status === 'Draft';
 
   const [title, setTitle] = useState(initialTrip?.title || '');
   const [destination, setDestination] = useState(initialTrip?.destination || '');
@@ -263,12 +302,41 @@ export const TripFormModal: React.FC<TripFormModalProps> = ({
         ]
   );
 
-  const [step, setStep] = useState<1 | 2 | 3 | 4 | 5>(1);
+  const [step, setStep] = useState<1 | 2 | 3 | 4 | 5>(initialStep);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [draftSaveState, setDraftSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>(
+    restoredFromRefresh ? 'saved' : 'idle'
+  );
+  const [lastSavedAt, setLastSavedAt] = useState<string>(restoredFromRefresh ? 'Restored' : '');
+  const [draftSaveError, setDraftSaveError] = useState('');
+
+  const draftIdRef = useRef<string | null>(initialTrip?.id ?? null);
+  const saveInFlightRef = useRef(false);
+  const pendingSaveRef = useRef(false);
+  const isDirtyRef = useRef(false);
+  const hydratedRef = useRef(false);
+  const debounceTimerRef = useRef<number | null>(null);
+  const latestStepRef = useRef<1 | 2 | 3 | 4 | 5>(initialStep);
+  const latestBuildTripRef = useRef<((overrideStatus?: TripStatus) => Trip) | null>(null);
+
+  useEffect(() => {
+    latestStepRef.current = step;
+    if (isOpen && isAutoSaveEnabled && draftIdRef.current) {
+      saveActiveTripDraftPointer(draftIdRef.current, step);
+    }
+  }, [step, isOpen, isAutoSaveEnabled]);
 
   useEffect(() => {
     if (!isOpen) return;
-    setStep(1);
+    hydratedRef.current = false;
+    isDirtyRef.current = false;
+    draftIdRef.current = initialTrip?.id ?? null;
+    setStep(initialStep);
+    setDraftSaveState(restoredFromRefresh ? 'saved' : 'idle');
+    setLastSavedAt(restoredFromRefresh ? 'Restored' : '');
+    setDraftSaveError('');
+    setIsSubmitting(false);
     setError('');
     setTitle(initialTrip?.title || '');
     setDestination(initialTrip?.destination || '');
@@ -697,37 +765,229 @@ export const TripFormModal: React.FC<TripFormModalProps> = ({
     };
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     setError('');
 
-    if (!title.trim()) {
-      setError('Trip title is required.');
-      setStep(1);
-      return;
-    }
-    if (!destination.trim()) {
-      setError('Destination name is required.');
-      setStep(1);
-      return;
-    }
-    if (!departureDate || !returnDate) {
-      setError('Departure date and return date are required.');
-      setStep(1);
-      return;
-    }
-    if (pricePerPerson < 0 || !Number.isFinite(pricePerPerson)) {
-      setError('Price per person must be a valid non-negative number.');
-      setStep(1);
-      return;
-    }
-    if (coverImages.length === 0) {
-      setError('Please upload or add at least one cover photo for this trip.');
-      setStep(2);
-      return;
+    if (status === 'Published') {
+      if (!title.trim()) {
+        setError('Trip title is required.');
+        setStep(1);
+        return;
+      }
+      if (!destination.trim()) {
+        setError('Destination name is required.');
+        setStep(1);
+        return;
+      }
+      if (!departureDate || !returnDate) {
+        setError('Departure date and return date are required.');
+        setStep(1);
+        return;
+      }
+      if (pricePerPerson < 0 || !Number.isFinite(pricePerPerson)) {
+        setError('Price per person must be a valid non-negative number.');
+        setStep(1);
+        return;
+      }
+      if (coverImages.length === 0) {
+        setError('Please upload or add at least one cover photo for this trip.');
+        setStep(2);
+        return;
+      }
+    } else {
+      if (pricePerPerson < 0 || !Number.isFinite(pricePerPerson)) {
+        setError('Price per person must be a valid non-negative number.');
+        setStep(1);
+        return;
+      }
     }
 
-    onSave(buildTripObject());
+    if (debounceTimerRef.current !== null) {
+      window.clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+
+    setIsSubmitting(true);
+    try {
+      let waitCount = 0;
+      while (saveInFlightRef.current && waitCount < 40) {
+        await new Promise((r) => setTimeout(r, 100));
+        waitCount++;
+      }
+
+      const payload = buildTripObject();
+      if (!payload.title) {
+        payload.title = 'Untitled Draft Expedition';
+      }
+      await onSave(payload, draftIdRef.current);
+      isDirtyRef.current = false;
+      clearActiveTripDraftPointer();
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save trip. Please try again.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  latestBuildTripRef.current = buildTripObject;
+
+  const persistDraft = useCallback(
+    async (force = false) => {
+      if (!isAutoSaveEnabled && !force) return;
+      if (saveInFlightRef.current) {
+        pendingSaveRef.current = true;
+        return;
+      }
+      if (debounceTimerRef.current !== null) {
+        window.clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+
+      const builder = latestBuildTripRef.current;
+      if (!builder) return;
+
+      saveInFlightRef.current = true;
+      setDraftSaveState('saving');
+      setDraftSaveError('');
+
+      try {
+        const draftPayload = builder('Draft');
+        if (!draftPayload.title) {
+          draftPayload.title = 'Untitled Draft Expedition';
+        }
+
+        let savedDraft: Trip;
+        if (draftIdRef.current) {
+          savedDraft = await api.updateAdminTrip(draftIdRef.current, draftPayload);
+        } else {
+          savedDraft = await api.createAdminTrip(draftPayload);
+          draftIdRef.current = savedDraft.id;
+        }
+
+        saveActiveTripDraftPointer(savedDraft.id, latestStepRef.current);
+        isDirtyRef.current = false;
+        setDraftSaveState('saved');
+        setLastSavedAt(
+          new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        );
+        onDraftSynced?.(savedDraft);
+      } catch (err) {
+        setDraftSaveState('error');
+        setDraftSaveError(err instanceof Error ? err.message : 'Could not auto-save draft.');
+      } finally {
+        saveInFlightRef.current = false;
+        if (pendingSaveRef.current) {
+          pendingSaveRef.current = false;
+          void persistDraft(force);
+        }
+      }
+    },
+    [isAutoSaveEnabled, onDraftSynced]
+  );
+
+  // Debounced auto-save whenever form fields change on a new trip or Draft trip
+  useEffect(() => {
+    if (!isOpen || !isAutoSaveEnabled) return;
+    if (!hydratedRef.current) {
+      hydratedRef.current = true;
+      return;
+    }
+    isDirtyRef.current = true;
+    if (debounceTimerRef.current !== null) {
+      window.clearTimeout(debounceTimerRef.current);
+    }
+    debounceTimerRef.current = window.setTimeout(() => {
+      void persistDraft(false);
+    }, 900);
+
+    return () => {
+      if (debounceTimerRef.current !== null) {
+        window.clearTimeout(debounceTimerRef.current);
+      }
+    };
+  }, [
+    isOpen,
+    isAutoSaveEnabled,
+    persistDraft,
+    title,
+    destination,
+    location,
+    season,
+    departureDate,
+    returnDate,
+    duration,
+    datesDisplay,
+    pricePerPerson,
+    status,
+    coverImages,
+    badge,
+    totalSeatsInput,
+    registrationOpen,
+    description,
+    customFields,
+    whatsappGroupLink,
+    receiptUploadEnabled,
+    receiptUploadRequired,
+    paymentInstructions,
+    policyId,
+    policyPdfUrl,
+    policyPdfName,
+    policyAckRequired,
+    policyAckLabel,
+    legacyPolicies,
+    activities,
+    highlights,
+    itinerary,
+    included,
+    excluded,
+    instructions
+  ]);
+
+  // Best-effort keepalive flush on browser refresh / tab close
+  useEffect(() => {
+    if (!isOpen || !isAutoSaveEnabled) return;
+    const handleBeforeUnload = () => {
+      if (draftIdRef.current) {
+        saveActiveTripDraftPointer(draftIdRef.current, latestStepRef.current);
+      }
+      if (!isDirtyRef.current || !latestBuildTripRef.current) return;
+      const token = getAuthTokenForKeepalive();
+      if (!token) return;
+      const payload = latestBuildTripRef.current('Draft');
+      if (!payload.title) {
+        payload.title = 'Untitled Draft Expedition';
+      }
+      const url = draftIdRef.current
+        ? `/api/admin/trips/${encodeURIComponent(draftIdRef.current)}`
+        : '/api/admin/trips';
+      const method = draftIdRef.current ? 'PUT' : 'POST';
+      try {
+        void fetch(url, {
+          method,
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`
+          },
+          body: JSON.stringify(payload),
+          keepalive: true
+        });
+      } catch {
+        // Ignore network errors during unload
+      }
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [isOpen, isAutoSaveEnabled]);
+
+  const handleDismiss = () => {
+    if (debounceTimerRef.current !== null) {
+      window.clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    clearActiveTripDraftPointer();
     onClose();
   };
 
@@ -741,7 +1001,7 @@ export const TripFormModal: React.FC<TripFormModalProps> = ({
           <div className="flex-shrink-0 px-4 py-3.5 sm:px-6 sm:py-4 border-b border-slate-100 bg-white space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">
-                <div className="flex items-center space-x-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <h3 className="font-volkhov font-bold text-lg sm:text-2xl text-slate-900 truncate">
                     {isEditing ? `Edit Trip: ${initialTrip?.title}` : 'Create New Trip'}
                   </h3>
@@ -749,6 +1009,33 @@ export const TripFormModal: React.FC<TripFormModalProps> = ({
                     <span className="px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-semibold shrink-0">
                       Form v{initialTrip?.activeFormVersionNumber ?? 1}
                     </span>
+                  )}
+                  {isAutoSaveEnabled && draftSaveState === 'saving' && (
+                    <span className="inline-flex items-center space-x-1.5 px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[11px] font-medium shrink-0">
+                      <span className="w-3 h-3 border-2 border-slate-500 border-t-transparent rounded-full animate-spin" />
+                      <span>Saving draft...</span>
+                    </span>
+                  )}
+                  {isAutoSaveEnabled && draftSaveState === 'saved' && (
+                    <span className="inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-semibold shrink-0">
+                      <CheckCircle2 className="w-3 h-3" />
+                      <span>
+                        {lastSavedAt === 'Restored'
+                          ? 'Draft restored'
+                          : `Draft saved${lastSavedAt ? ` · ${lastSavedAt}` : ''}`}
+                      </span>
+                    </span>
+                  )}
+                  {isAutoSaveEnabled && draftSaveState === 'error' && (
+                    <button
+                      type="button"
+                      onClick={() => void persistDraft(true)}
+                      title={draftSaveError}
+                      className="inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[11px] font-semibold shrink-0 hover:bg-rose-100"
+                    >
+                      <AlertCircle className="w-3 h-3" />
+                      <span>Draft save failed · Retry</span>
+                    </button>
                   )}
                 </div>
                 <p className="text-xs text-slate-500 mt-0.5">
@@ -772,7 +1059,7 @@ export const TripFormModal: React.FC<TripFormModalProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={onClose}
+                  onClick={handleDismiss}
                   aria-label="Close modal"
                   className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
                 >
@@ -1052,7 +1339,7 @@ export const TripFormModal: React.FC<TripFormModalProps> = ({
                         <span>Trip Cover Photos</span>
                       </h4>
                       <p className="text-[11px] text-slate-500 mt-0.5">
-                        Upload multiple photos. The first photo is the Primary Cover shown on trip cards; additional photos appear in the trip gallery &amp; hover preview.
+                        Upload multiple photos. Instagram grid (4:5 / 1:1) and landscape photos are automatically framed without cropping.
                       </p>
                     </div>
                     <span className="px-2.5 py-1 rounded-full bg-white border border-slate-200 text-[11px] font-semibold text-slate-700 shrink-0">
@@ -1157,14 +1444,20 @@ export const TripFormModal: React.FC<TripFormModalProps> = ({
                             idx === 0 ? 'border-emerald-400 ring-2 ring-emerald-500/20' : 'border-slate-200'
                           }`}
                         >
-                          <div className="relative h-32 bg-slate-100 overflow-hidden">
+                          <div className="relative aspect-[4/5] bg-slate-950 overflow-hidden">
+                            <img
+                              src={url}
+                              alt=""
+                              aria-hidden="true"
+                              className="absolute inset-0 w-full h-full object-cover scale-110 blur-xl opacity-50 brightness-75 pointer-events-none"
+                            />
                             <img
                               src={url}
                               alt={`Cover photo ${idx + 1}`}
-                              className="w-full h-full object-cover"
+                              className="relative z-10 w-full h-full object-contain"
                             />
                             <span
-                              className={`absolute top-2 left-2 text-[10px] font-bold px-2 py-0.5 rounded-full shadow-xs ${
+                              className={`absolute top-2 left-2 z-20 text-[10px] font-bold px-2 py-0.5 rounded-full shadow-xs ${
                                 idx === 0
                                   ? 'bg-emerald-700 text-white'
                                   : 'bg-black/65 text-white'
@@ -1870,7 +2163,7 @@ export const TripFormModal: React.FC<TripFormModalProps> = ({
               ) : (
                 <button
                   type="button"
-                  onClick={onClose}
+                  onClick={handleDismiss}
                   className="px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-xs sm:text-sm font-semibold text-slate-700 hover:bg-slate-100 transition-colors"
                 >
                   Cancel
@@ -1878,7 +2171,7 @@ export const TripFormModal: React.FC<TripFormModalProps> = ({
               )}
             </div>
 
-            <div className="flex items-center space-x-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => setPreviewOpen(true)}
@@ -1887,14 +2180,25 @@ export const TripFormModal: React.FC<TripFormModalProps> = ({
                 Preview
               </button>
 
+              {isAutoSaveEnabled && (
+                <button
+                  type="button"
+                  onClick={() => void persistDraft(true)}
+                  disabled={draftSaveState === 'saving' || uploadingPolicyPdf || uploadingImage}
+                  className="px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 text-xs sm:text-sm font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {draftSaveState === 'saving' ? 'Saving...' : 'Save Draft'}
+                </button>
+              )}
+
               {isEditing && step < 5 && (
                 <button
                   type="submit"
                   form="trip-form"
-                  disabled={uploadingPolicyPdf || uploadingImage}
+                  disabled={isSubmitting || uploadingPolicyPdf || uploadingImage}
                   className="px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 text-xs sm:text-sm font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  Save Changes
+                  {isSubmitting ? 'Saving...' : 'Save Changes'}
                 </button>
               )}
 
@@ -1910,11 +2214,11 @@ export const TripFormModal: React.FC<TripFormModalProps> = ({
                 <button
                   type="submit"
                   form="trip-form"
-                  disabled={uploadingPolicyPdf || uploadingImage}
+                  disabled={isSubmitting || uploadingPolicyPdf || uploadingImage}
                   className="inline-flex items-center space-x-2 bg-emerald-700 hover:bg-emerald-800 text-white text-xs sm:text-sm font-semibold px-6 py-2.5 rounded-xl shadow-md transition-all active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <CheckCircle2 className="w-4 h-4" />
-                  <span>{isEditing ? 'Save Changes' : 'Save Trip'}</span>
+                  <span>{isSubmitting ? 'Saving...' : isEditing ? 'Save Changes' : 'Save Trip'}</span>
                 </button>
               )}
             </div>

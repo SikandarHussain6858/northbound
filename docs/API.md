@@ -76,9 +76,9 @@
 - `GET /api/admin/trips` — List all trips (`Draft`, `Published`, `Completed`) with live `bookedSeats` & `spotsLeft`.
 - `GET /api/media/:id` — Public endpoint serving admin-uploaded trip images and trip policy PDFs (`inline` by default, `attachment` with `?download=1`) with immutable cache headers.
 - `POST /api/admin/media` — Admin-protected upload endpoint accepting JPG, PNG, WEBP, GIF images and `application/pdf` policy documents (`<= 3 MB`, base64 JSON).
-- `POST /api/admin/trips` — Create a new expedition (including `customFields` questionnaire schema and `policies` with optional PDF attachment + acknowledgement checkbox).
-- `PUT /api/admin/trips/:id` — Update trip details, pricing, capacity, status, `whatsappGroupLink`, or `customFields`.
-- `PATCH /api/admin/trips/:id/status` — Quick Publish / Unpublish / Archive / Mark Completed toggle.
+- `POST /api/admin/trips` — Create a new expedition (supports partial `Draft` auto-saves; enforces required fields when `status = 'Published'`, including `customFields` and `policies` with optional PDF attachment + acknowledgement checkbox).
+- `PUT /api/admin/trips/:id` — Update trip details, pricing, capacity, status, `whatsappGroupLink`, or `customFields` (enforces required fields when publishing).
+- `PATCH /api/admin/trips/:id/status` — Quick Publish / Unpublish / Archive / Mark Completed toggle (rejects publishing incomplete drafts with `400`).
 - `PATCH /api/admin/trips/:id/registration` — Toggle `registrationOpen` (Google-Form-style accepting responses switch).
 - `DELETE /api/admin/trips/:id` — Delete trip (blocked with `409` if active bookings exist unless `?force=true` is passed).
 - `GET /api/admin/trips/:id/responses.xlsx` — Export single-trip registrations and all custom form answers as a styled Excel (`.xlsx`) workbook.

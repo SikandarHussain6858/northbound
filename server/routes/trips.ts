@@ -62,9 +62,27 @@ function deriveDatesAndDuration(
   }
 
   return {
-    dates: dates || `${departureDate} - ${returnDate}`,
+    dates: dates || (departureDate && returnDate ? `${departureDate} - ${returnDate}` : 'Dates TBD'),
     duration: duration || 'Multi-day Expedition'
   };
+}
+
+function getMissingPublishFields(fields: {
+  title: string;
+  destination: string;
+  departureDate: string;
+  returnDate: string;
+  image: string;
+  description: string;
+}): string[] {
+  const missing: string[] = [];
+  if (!fields.title.trim()) missing.push('title');
+  if (!fields.destination.trim()) missing.push('destination');
+  if (!fields.departureDate.trim()) missing.push('departure date');
+  if (!fields.returnDate.trim()) missing.push('return date');
+  if (!fields.image.trim()) missing.push('cover photo');
+  if (!fields.description.trim()) missing.push('description');
+  return missing;
 }
 
 function normalizeFields(raw: unknown): TripCustomField[] {
@@ -281,12 +299,16 @@ export function createAdminTripsRouter(db: AppDatabase): Router {
   router.post('/', async (req, res, next) => {
     try {
       const body = req.body ?? {};
-      const title = typeof body.title === 'string' ? body.title.trim() : '';
+      const status: TripStatus = VALID_STATUSES.includes(body.status) ? body.status : 'Draft';
+      const rawTitle = typeof body.title === 'string' ? body.title.trim() : '';
+      const title = rawTitle || (status === 'Published' ? '' : 'Untitled Draft Expedition');
       const destination = typeof body.destination === 'string' ? body.destination.trim() : '';
       const location =
         typeof body.location === 'string' && body.location.trim()
           ? body.location.trim()
-          : `${destination} · Northern Pakistan`;
+          : destination
+          ? `${destination} · Northern Pakistan`
+          : '';
       const season =
         body.season === 'autumn-winter' || body.season === 'spring-summer'
           ? body.season
@@ -299,22 +321,36 @@ export function createAdminTripsRouter(db: AppDatabase): Router {
         typeof body.dates === 'string' ? body.dates : undefined,
         typeof body.duration === 'string' ? body.duration : undefined
       );
-      const pricePerPerson = Number(body.pricePerPerson);
+      const pricePerPerson =
+        body.pricePerPerson === undefined || body.pricePerPerson === ''
+          ? 0
+          : Number(body.pricePerPerson);
       const totalSeats = Number.isInteger(Number(body.totalSeats)) && Number(body.totalSeats) > 0 ? Number(body.totalSeats) : 0;
       const registrationOpen = body.registrationOpen !== false;
       const image = typeof body.image === 'string' ? body.image.trim() : '';
       const description = typeof body.description === 'string' ? body.description.trim() : '';
 
-      if (!title || !destination || !departureDate || !returnDate || !image || !description) {
-        res.status(400).json({ error: 'Missing required expedition fields (title, destination, dates, image, description).' });
-        return;
-      }
       if (!Number.isFinite(pricePerPerson) || pricePerPerson < 0) {
         res.status(400).json({ error: 'Price per person must be a valid non-negative number.' });
         return;
       }
+      if (status === 'Published') {
+        const missing = getMissingPublishFields({
+          title,
+          destination,
+          departureDate,
+          returnDate,
+          image,
+          description
+        });
+        if (missing.length > 0) {
+          res.status(400).json({
+            error: `Missing required expedition fields to publish: ${missing.join(', ')}.`
+          });
+          return;
+        }
+      }
 
-      const status: TripStatus = VALID_STATUSES.includes(body.status) ? body.status : 'Draft';
       const baseSlug = typeof body.id === 'string' && body.id.trim() ? slugify(body.id) : slugify(title);
       let tripId = baseSlug;
       let counter = 1;
@@ -472,6 +508,22 @@ export function createAdminTripsRouter(db: AppDatabase): Router {
       }
 
       const status: TripStatus = VALID_STATUSES.includes(body.status) ? body.status : existing.status;
+      if (status === 'Published') {
+        const missing = getMissingPublishFields({
+          title,
+          destination,
+          departureDate,
+          returnDate,
+          image,
+          description
+        });
+        if (missing.length > 0) {
+          res.status(400).json({
+            error: `Missing required expedition fields to publish: ${missing.join(', ')}.`
+          });
+          return;
+        }
+      }
       const formattedPrice =
         typeof body.formattedPrice === 'string' && body.formattedPrice.trim()
           ? body.formattedPrice.trim()
@@ -677,6 +729,23 @@ export function createAdminTripsRouter(db: AppDatabase): Router {
       if (!existing) {
         res.status(404).json({ error: 'Expedition not found.' });
         return;
+      }
+
+      if (status === 'Published') {
+        const missing = getMissingPublishFields({
+          title: existing.title,
+          destination: existing.destination,
+          departureDate: existing.departureDate,
+          returnDate: existing.returnDate,
+          image: existing.image,
+          description: existing.description
+        });
+        if (missing.length > 0) {
+          res.status(400).json({
+            error: `Cannot publish incomplete draft. Please fill in: ${missing.join(', ')}.`
+          });
+          return;
+        }
       }
 
       await db.run('UPDATE trips SET status = ?, updated_at = ? WHERE id = ?', status, new Date().toISOString(), id);

@@ -568,6 +568,49 @@ async function runTests() {
     assert.equal(ackedPdfBookingRes.status, 201);
     console.log('✓ Policy PDF upload, inline/download serving, and acknowledgement gate verified');
 
+    // 12. Partial Draft auto-save & publish completeness check
+    const partialDraftRes = await fetch(`${baseUrl}/admin/trips`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        title: 'WIP Auto-Saved Draft',
+        status: 'Draft'
+      })
+    });
+    assert.equal(partialDraftRes.status, 201);
+    const { trip: partialDraft } = (await partialDraftRes.json()) as {
+      trip: { id: string; status: string; title: string };
+    };
+    assert.equal(partialDraft.status, 'Draft');
+    assert.equal(partialDraft.title, 'WIP Auto-Saved Draft');
+
+    const incompletePubRes = await fetch(`${baseUrl}/admin/trips/${partialDraft.id}/status`, {
+      method: 'PATCH',
+      headers: authHeaders,
+      body: JSON.stringify({ status: 'Published' })
+    });
+    assert.equal(incompletePubRes.status, 400);
+
+    const completeDraftRes = await fetch(`${baseUrl}/admin/trips/${partialDraft.id}`, {
+      method: 'PUT',
+      headers: authHeaders,
+      body: JSON.stringify({
+        destination: 'Swat',
+        departureDate: '2027-09-01',
+        returnDate: '2027-09-04',
+        pricePerPerson: 35000,
+        image: '/photos/kumrat-valley.jpg',
+        description: 'Completed draft expedition.',
+        status: 'Published'
+      })
+    });
+    assert.equal(completeDraftRes.status, 200);
+    const { trip: publishedFromDraft } = (await completeDraftRes.json()) as {
+      trip: { status: string };
+    };
+    assert.equal(publishedFromDraft.status, 'Published');
+    console.log('✓ Partial Draft save, incomplete publish block (400), and completion verified');
+
     // Archive trip
     const archiveRes = await fetch(`${baseUrl}/admin/trips/${draftTrip.id}/status`, {
       method: 'PATCH',
