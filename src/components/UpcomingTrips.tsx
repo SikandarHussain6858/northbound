@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Calendar, Users, MapPin, ArrowRight, Compass } from 'lucide-react';
+import { Calendar, Users, MapPin, ArrowRight, Compass, Images } from 'lucide-react';
 import { usePublicTrips } from '../services/api';
 
 import type { Trip } from '../types/trip';
@@ -121,7 +121,11 @@ export const UpcomingTrips: React.FC<UpcomingTripsProps> = ({ onBookTrip, onSele
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-8 lg:gap-10">
           {filteredTrips.map((trip) => {
-            const secondaryPhoto = trip.additionalImages?.[0];
+            const extraPhotos = (trip.additionalImages || []).filter(
+              (u) => typeof u === 'string' && u.trim() && u.trim() !== trip.image
+            );
+            const secondaryPhoto = extraPhotos[0];
+            const totalPhotos = (trip.image ? 1 : 0) + extraPhotos.length;
             return (
               <article
                 key={trip.id}
@@ -150,6 +154,13 @@ export const UpcomingTrips: React.FC<UpcomingTripsProps> = ({ onBookTrip, onSele
                     />
                   )}
                   <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/15 to-transparent" />
+
+                  {totalPhotos > 1 && (
+                    <div className="absolute top-4 left-4 backdrop-blur-md bg-[#0F162A]/80 text-white text-xs font-semibold px-2.5 py-1.5 rounded-full inline-flex items-center space-x-1.5">
+                      <Images className="w-3.5 h-3.5" />
+                      <span>{totalPhotos} photos</span>
+                    </div>
+                  )}
 
                   <div
                     className={`absolute top-4 right-4 backdrop-blur-md text-white text-xs font-semibold px-3 py-1.5 rounded-full ${

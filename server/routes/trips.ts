@@ -85,17 +85,66 @@ function normalizeFields(raw: unknown): TripCustomField[] {
     .filter((f) => f.label.length > 0);
 }
 
+function normalizeAdditionalImages(raw: unknown, primaryImage: string): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  if (primaryImage) seen.add(primaryImage.trim());
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push(trimmed);
+    if (out.length >= 11) break;
+  }
+  return out;
+}
+
+function sanitizePdfUrl(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim().slice(0, 500);
+  if (!trimmed) return undefined;
+  if (trimmed.startsWith('/api/media/') || /^https?:\/\//i.test(trimmed)) {
+    return trimmed;
+  }
+  return undefined;
+}
+
 function normalizePolicies(raw: unknown): TripPolicy[] {
   if (!Array.isArray(raw)) return [];
   return raw
     .filter((p): p is Record<string, unknown> => Boolean(p && typeof p === 'object'))
-    .map((p, idx) => ({
-      id: typeof p.id === 'string' && p.id.trim() ? p.id.trim() : `pol-${idx + 1}`,
-      title: typeof p.title === 'string' ? p.title.trim() : '',
-      content: typeof p.content === 'string' ? p.content.trim() : '',
-      required: Boolean(p.required)
-    }))
-    .filter((p) => p.title.length > 0 || p.content.length > 0);
+    .map((p, idx) => {
+      const pdfUrl = sanitizePdfUrl(p.pdfUrl);
+      const pdfName =
+        typeof p.pdfName === 'string' && p.pdfName.trim()
+          ? p.pdfName.trim().slice(0, 160)
+          : undefined;
+      const checkboxLabel =
+        typeof p.checkboxLabel === 'string' && p.checkboxLabel.trim()
+          ? p.checkboxLabel.trim().slice(0, 300)
+          : undefined;
+      const rawTitle = typeof p.title === 'string' ? p.title.trim() : '';
+      const title = rawTitle || (pdfUrl || checkboxLabel ? 'Trip Policies & Details' : '');
+
+      return {
+        id: typeof p.id === 'string' && p.id.trim() ? p.id.trim() : `pol-${idx + 1}`,
+        title,
+        content: typeof p.content === 'string' ? p.content.trim() : '',
+        required: Boolean(p.required),
+        ...(pdfUrl ? { pdfUrl } : {}),
+        ...(pdfName ? { pdfName } : {}),
+        ...(checkboxLabel ? { checkboxLabel } : {})
+      };
+    })
+    .filter(
+      (p) =>
+        p.title.length > 0 ||
+        p.content.length > 0 ||
+        Boolean(p.pdfUrl) ||
+        Boolean(p.checkboxLabel)
+    );
 }
 
 function formConfigChanged(
@@ -330,7 +379,7 @@ export function createAdminTripsRouter(db: AppDatabase): Router {
           typeof body.badgeColor === 'string' && body.badgeColor.trim() ? body.badgeColor.trim() : null,
           image,
           typeof body.fallbackImage === 'string' && body.fallbackImage.trim() ? body.fallbackImage.trim() : null,
-          JSON.stringify(Array.isArray(body.additionalImages) ? body.additionalImages : []),
+          JSON.stringify(normalizeAdditionalImages(body.additionalImages, image)),
           description,
           JSON.stringify(activities),
           JSON.stringify(Array.isArray(body.highlights) ? body.highlights : []),
@@ -579,7 +628,12 @@ export function createAdminTripsRouter(db: AppDatabase): Router {
           body.badgeColor !== undefined ? body.badgeColor || null : existing.badgeColor ?? null,
           image,
           body.fallbackImage !== undefined ? body.fallbackImage || null : existing.fallbackImage ?? null,
-          JSON.stringify(Array.isArray(body.additionalImages) ? body.additionalImages : existing.additionalImages ?? []),
+          JSON.stringify(
+            normalizeAdditionalImages(
+              body.additionalImages !== undefined ? body.additionalImages : existing.additionalImages ?? [],
+              image
+            )
+          ),
           description,
           JSON.stringify(nextActivities),
           JSON.stringify(Array.isArray(body.highlights) ? body.highlights : existing.highlights),

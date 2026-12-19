@@ -780,7 +780,7 @@ export const api = {
   async uploadAdminMedia(
     dataUrl: string,
     filename?: string
-  ): Promise<{ id: string; url: string; mimeType: string; sizeBytes: number }> {
+  ): Promise<{ id: string; url: string; filename?: string; mimeType: string; sizeBytes: number }> {
     return request(
       '/admin/media',
       {

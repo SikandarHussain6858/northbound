@@ -29,6 +29,9 @@ export interface TripPolicy {
   title: string;
   content: string;
   required: boolean;
+  pdfUrl?: string;
+  pdfName?: string;
+  checkboxLabel?: string;
 }
 
 export interface TripFormVersion {

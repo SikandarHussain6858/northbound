@@ -420,6 +420,154 @@ async function runTests() {
     assert.equal(rejectedB2.rejectionReason, 'Payment not received within deadline.');
     assert.ok(rejectedB2.emailLogs.some((l) => l.template === 'booking_rejected'));
 
+    // 11. Policy PDF upload, serving, validation, and compulsory acknowledgement
+    const invalidPdfRes = await fetch(`${baseUrl}/admin/media`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        dataUrl: `data:application/pdf;base64,${Buffer.from('not-a-pdf').toString('base64')}`,
+        filename: 'fake.pdf'
+      })
+    });
+    assert.equal(invalidPdfRes.status, 400);
+
+    const samplePdfBase64 = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n').toString('base64');
+    const validPdfRes = await fetch(`${baseUrl}/admin/media`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        dataUrl: `data:application/pdf;base64,${samplePdfBase64}`,
+        filename: 'trip-policies.pdf'
+      })
+    });
+    assert.equal(validPdfRes.status, 201);
+    const uploadedPdf = (await validPdfRes.json()) as {
+      id: string;
+      url: string;
+      filename: string;
+      mimeType: string;
+    };
+    assert.equal(uploadedPdf.mimeType, 'application/pdf');
+    assert.equal(uploadedPdf.filename, 'trip-policies.pdf');
+    assert.ok(uploadedPdf.url.startsWith('/api/media/'));
+
+    const inlinePdfRes = await fetch(`http://127.0.0.1:${port}${uploadedPdf.url}`);
+    assert.equal(inlinePdfRes.status, 200);
+    assert.equal(inlinePdfRes.headers.get('content-type'), 'application/pdf');
+    assert.ok(inlinePdfRes.headers.get('content-disposition')?.startsWith('inline;'));
+
+    const downloadPdfRes = await fetch(`http://127.0.0.1:${port}${uploadedPdf.url}?download=1`);
+    assert.equal(downloadPdfRes.status, 200);
+    assert.ok(downloadPdfRes.headers.get('content-disposition')?.startsWith('attachment;'));
+
+    const pdfTripRes = await fetch(`${baseUrl}/admin/trips`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        title: 'Nanga Parbat Base Camp PDF Policy Trip',
+        destination: 'Fairy Meadows',
+        departureDate: '2027-08-01',
+        returnDate: '2027-08-06',
+        pricePerPerson: 65000,
+        image: '/photos/fairy-meadows.jpg',
+        additionalImages: [
+          '/photos/nanga-parbat.jpg',
+          '/photos/fairy-meadows.jpg',
+          '',
+          '/photos/attabad-lake.jpg'
+        ],
+        description: 'Guided trek with PDF policy acknowledgement.',
+        receiptUploadEnabled: false,
+        policies: [
+          {
+            id: 'trip-policy-pdf',
+            title: 'Trip Policies & Details',
+            content: '',
+            pdfUrl: uploadedPdf.url,
+            pdfName: 'trip-policies.pdf',
+            checkboxLabel: 'I have read the policy PDF and accept all terms.',
+            required: true
+          }
+        ],
+        status: 'Published'
+      })
+    });
+    assert.equal(pdfTripRes.status, 201);
+    const { trip: pdfTrip } = (await pdfTripRes.json()) as {
+      trip: {
+        id: string;
+        image: string;
+        additionalImages: string[];
+        policies: Array<{ pdfUrl?: string; pdfName?: string; checkboxLabel?: string }>;
+      };
+    };
+    assert.deepEqual(pdfTrip.additionalImages, ['/photos/nanga-parbat.jpg', '/photos/attabad-lake.jpg']);
+    assert.equal(pdfTrip.policies[0]?.pdfUrl, uploadedPdf.url);
+    assert.equal(pdfTrip.policies[0]?.pdfName, 'trip-policies.pdf');
+    assert.equal(pdfTrip.policies[0]?.checkboxLabel, 'I have read the policy PDF and accept all terms.');
+
+    const publicPdfTripRes = await fetch(`${baseUrl}/trips/${pdfTrip.id}`);
+    assert.equal(publicPdfTripRes.status, 200);
+    const { trip: publicPdfTrip } = (await publicPdfTripRes.json()) as {
+      trip: {
+        additionalImages: string[];
+        policies: Array<{ pdfUrl?: string; pdfName?: string; checkboxLabel?: string }>;
+      };
+    };
+    assert.deepEqual(publicPdfTrip.additionalImages, [
+      '/photos/nanga-parbat.jpg',
+      '/photos/attabad-lake.jpg'
+    ]);
+    assert.equal(publicPdfTrip.policies[0]?.pdfUrl, uploadedPdf.url);
+    assert.equal(publicPdfTrip.policies[0]?.checkboxLabel, 'I have read the policy PDF and accept all terms.');
+
+    const updatedCoverRes = await fetch(`${baseUrl}/admin/trips/${pdfTrip.id}`, {
+      method: 'PUT',
+      headers: authHeaders,
+      body: JSON.stringify({
+        image: '/photos/nanga-parbat.jpg',
+        additionalImages: ['/photos/fairy-meadows.jpg', '/photos/skardu-kachura.jpg']
+      })
+    });
+    assert.equal(updatedCoverRes.status, 200);
+    const { trip: updatedCoverTrip } = (await updatedCoverRes.json()) as {
+      trip: { image: string; additionalImages: string[] };
+    };
+    assert.equal(updatedCoverTrip.image, '/photos/nanga-parbat.jpg');
+    assert.deepEqual(updatedCoverTrip.additionalImages, [
+      '/photos/fairy-meadows.jpg',
+      '/photos/skardu-kachura.jpg'
+    ]);
+
+    const unackedPdfBookingRes = await fetch(`${baseUrl}/bookings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        tripId: pdfTrip.id,
+        customerName: 'Zainab Khan',
+        phoneNumber: '+92 301 9988776',
+        email: 'zainab@example.com',
+        numberOfParticipants: 1,
+        policyAcknowledgements: [{ policyId: 'trip-policy-pdf', accepted: false }]
+      })
+    });
+    assert.equal(unackedPdfBookingRes.status, 400);
+
+    const ackedPdfBookingRes = await fetch(`${baseUrl}/bookings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        tripId: pdfTrip.id,
+        customerName: 'Zainab Khan',
+        phoneNumber: '+92 301 9988776',
+        email: 'zainab@example.com',
+        numberOfParticipants: 1,
+        policyAcknowledgements: [{ policyId: 'trip-policy-pdf', accepted: true }]
+      })
+    });
+    assert.equal(ackedPdfBookingRes.status, 201);
+    console.log('✓ Policy PDF upload, inline/download serving, and acknowledgement gate verified');
+
     // Archive trip
     const archiveRes = await fetch(`${baseUrl}/admin/trips/${draftTrip.id}/status`, {
       method: 'PATCH',

@@ -3,7 +3,13 @@ import crypto from 'node:crypto';
 import type { AppDatabase } from '../db.js';
 import { createRequireAdminAuth } from '../middleware/auth.js';
 
-const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+const ALLOWED_MEDIA_MIMES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'application/pdf'
+]);
 const MAX_MEDIA_BYTES = 3 * 1024 * 1024;
 
 export function createPublicMediaRouter(db: AppDatabase): Router {
@@ -17,8 +23,8 @@ export function createPublicMediaRouter(db: AppDatabase): Router {
         return;
       }
 
-      const row = await db.get<{ mime_type: string; data: Uint8Array | ArrayBuffer }>(
-        "SELECT mime_type, data FROM media_files WHERE id = ? AND bucket = 'media'",
+      const row = await db.get<{ filename: string; mime_type: string; data: Uint8Array | ArrayBuffer }>(
+        "SELECT filename, mime_type, data FROM media_files WHERE id = ? AND bucket = 'media'",
         id
       );
 
@@ -31,7 +37,16 @@ export function createPublicMediaRouter(db: AppDatabase): Router {
         row.data instanceof ArrayBuffer ? Buffer.from(row.data) : Buffer.from(row.data);
 
       res.setHeader('Content-Type', row.mime_type);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      if (row.mime_type === 'application/pdf') {
+        const isDownload = req.query.download === '1' || req.query.download === 'true';
+        const safeFilename = (row.filename || 'document.pdf').replace(/["\r\n\\]/g, '_');
+        res.setHeader(
+          'Content-Disposition',
+          `${isDownload ? 'attachment' : 'inline'}; filename="${safeFilename}"`
+        );
+      }
       res.send(buffer);
     } catch (err) {
       next(err);
@@ -55,31 +70,40 @@ export function createAdminMediaRouter(db: AppDatabase): Router {
       if (dataUrl) {
         const match = /^data:([^;]+);base64,(.+)$/i.exec(dataUrl);
         if (!match) {
-          res.status(400).json({ error: 'Invalid image data URL.' });
+          res.status(400).json({ error: 'Invalid media data URL.' });
           return;
         }
         mimeType = match[1].toLowerCase();
         base64Payload = match[2];
       }
 
-      if (!ALLOWED_IMAGE_MIMES.has(mimeType)) {
-        res.status(400).json({ error: 'Invalid image type. Allowed: JPG, PNG, WEBP, or GIF.' });
+      if (!ALLOWED_MEDIA_MIMES.has(mimeType)) {
+        res.status(400).json({ error: 'Invalid file type. Allowed: JPG, PNG, WEBP, GIF, or PDF.' });
         return;
       }
 
       if (!base64Payload) {
-        res.status(400).json({ error: 'Image content is required.' });
+        res.status(400).json({ error: 'File content is required.' });
         return;
       }
 
       const buffer = Buffer.from(base64Payload, 'base64');
       if (buffer.length === 0 || buffer.length > MAX_MEDIA_BYTES) {
-        res.status(400).json({ error: 'Image must be between 1 byte and 3 MB.' });
+        res.status(400).json({ error: 'File must be between 1 byte and 3 MB.' });
+        return;
+      }
+
+      if (mimeType === 'application/pdf' && buffer.subarray(0, 5).toString('ascii') !== '%PDF-') {
+        res.status(400).json({ error: 'Uploaded file is not a valid PDF document.' });
         return;
       }
 
       const id = `med_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
-      const rawName = typeof body.filename === 'string' && body.filename.trim() ? body.filename.trim() : `${id}.jpg`;
+      const defaultExt = mimeType === 'application/pdf' ? 'pdf' : 'jpg';
+      const rawName =
+        typeof body.filename === 'string' && body.filename.trim()
+          ? body.filename.trim()
+          : `${id}.${defaultExt}`;
       const safeFilename = rawName.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 120);
       const now = new Date().toISOString();
 
@@ -99,6 +123,7 @@ export function createAdminMediaRouter(db: AppDatabase): Router {
       res.status(201).json({
         id,
         url: `/api/media/${id}`,
+        filename: safeFilename,
         mimeType,
         sizeBytes: buffer.length
       });

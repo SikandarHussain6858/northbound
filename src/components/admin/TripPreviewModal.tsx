@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   X,
@@ -11,7 +11,11 @@ import {
   Upload,
   Sparkles,
   FileText,
-  Infinity as InfinityIcon
+  Infinity as InfinityIcon,
+  ExternalLink,
+  Download,
+  ChevronLeft,
+  ChevronRight
 } from 'lucide-react';
 import type { Trip } from '../../types/trip';
 
@@ -26,21 +30,49 @@ export const TripPreviewModal: React.FC<TripPreviewModalProps> = ({
   onClose,
   trip
 }) => {
+  const [activePhotoIndex, setActivePhotoIndex] = useState(0);
+
+  const allPhotos = React.useMemo(() => {
+    if (!trip) return [];
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const url of [trip.image, ...(trip.additionalImages || [])]) {
+      if (typeof url === 'string' && url.trim() && !seen.has(url.trim())) {
+        seen.add(url.trim());
+        out.push(url.trim());
+      }
+    }
+    return out;
+  }, [trip]);
+
+  useEffect(() => {
+    setActivePhotoIndex(0);
+  }, [isOpen, trip?.id]);
+
   useEffect(() => {
     if (!isOpen) return;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
+      if (allPhotos.length > 1 && e.key === 'ArrowLeft') {
+        setActivePhotoIndex((prev) => (prev - 1 + allPhotos.length) % allPhotos.length);
+      }
+      if (allPhotos.length > 1 && e.key === 'ArrowRight') {
+        setActivePhotoIndex((prev) => (prev + 1) % allPhotos.length);
+      }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => {
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, allPhotos.length]);
 
   if (!isOpen || !trip) return null;
+
+  const safePhotoIndex = activePhotoIndex < allPhotos.length ? activePhotoIndex : 0;
+  const activePhoto = allPhotos[safePhotoIndex] || trip.image;
 
   const fields = trip.customFields || [];
   const policies = trip.policies || [];
@@ -77,17 +109,41 @@ export const TripPreviewModal: React.FC<TripPreviewModalProps> = ({
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain divide-y divide-slate-100">
           {/* Hero Cover */}
           <div className="relative h-64 sm:h-80 bg-slate-900">
-            {trip.image && (
+            {activePhoto && (
               <img
-                src={trip.image}
-                alt={trip.title || 'Trip Cover'}
+                src={activePhoto}
+                alt={`${trip.title || 'Trip Cover'} photo ${safePhotoIndex + 1}`}
                 onError={(e) => {
                   e.currentTarget.style.display = 'none';
                 }}
-                className="w-full h-full object-cover"
+                className="w-full h-full object-cover transition-opacity duration-300"
               />
             )}
-            <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/30 to-transparent" />
+            <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/30 to-transparent pointer-events-none" />
+
+            {allPhotos.length > 1 && (
+              <>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setActivePhotoIndex((prev) => (prev - 1 + allPhotos.length) % allPhotos.length)
+                  }
+                  aria-label="Previous cover photo"
+                  className="absolute left-3 top-1/2 -translate-y-1/2 z-10 p-2 rounded-full bg-black/50 hover:bg-black/75 text-white transition-colors"
+                >
+                  <ChevronLeft className="w-5 h-5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActivePhotoIndex((prev) => (prev + 1) % allPhotos.length)}
+                  aria-label="Next cover photo"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 z-10 p-2 rounded-full bg-black/50 hover:bg-black/75 text-white transition-colors"
+                >
+                  <ChevronRight className="w-5 h-5" />
+                </button>
+              </>
+            )}
+
             <div className="absolute top-4 left-4 flex items-center space-x-2">
               <span className="px-3 py-1 rounded-full bg-white/90 text-[#0F162A] text-xs font-semibold">
                 {trip.status || 'Draft'}
@@ -95,6 +151,11 @@ export const TripPreviewModal: React.FC<TripPreviewModalProps> = ({
               {trip.badge && (
                 <span className="px-3 py-1 rounded-full bg-amber-500 text-white text-xs font-semibold">
                   {trip.badge}
+                </span>
+              )}
+              {allPhotos.length > 1 && (
+                <span className="px-2.5 py-1 rounded-full bg-black/60 backdrop-blur-sm text-white text-[11px] font-semibold">
+                  {safePhotoIndex + 1} / {allPhotos.length}
                 </span>
               )}
             </div>
@@ -116,6 +177,29 @@ export const TripPreviewModal: React.FC<TripPreviewModalProps> = ({
               </div>
             </div>
           </div>
+
+          {allPhotos.length > 1 && (
+            <div className="px-6 py-2.5 bg-slate-900/95 flex items-center gap-2 overflow-x-auto">
+              {allPhotos.map((photoUrl, idx) => (
+                <button
+                  key={`${photoUrl}-${idx}`}
+                  type="button"
+                  onClick={() => setActivePhotoIndex(idx)}
+                  className={`relative w-14 h-10 rounded-lg overflow-hidden shrink-0 border-2 transition-all ${
+                    idx === safePhotoIndex
+                      ? 'border-white opacity-100 scale-105'
+                      : 'border-transparent opacity-60 hover:opacity-90'
+                  }`}
+                >
+                  <img
+                    src={photoUrl}
+                    alt={`Thumbnail ${idx + 1}`}
+                    className="w-full h-full object-cover"
+                  />
+                </button>
+              ))}
+            </div>
+          )}
 
           {/* Key Metadata Strip */}
           <div className="px-6 py-4 bg-slate-50 grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs">
@@ -265,23 +349,63 @@ export const TripPreviewModal: React.FC<TripPreviewModalProps> = ({
                     <ShieldCheck className="w-4 h-4 text-slate-700" />
                     <span>Trip Policies</span>
                   </h4>
-                  {policies.map((pol) => (
-                    <div key={pol.id} className="p-3.5 rounded-xl bg-white border border-slate-200 text-xs">
-                      <div className="flex items-center justify-between">
-                        <span className="font-bold text-slate-900">{pol.title}</span>
-                        <span
-                          className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
-                            pol.required
-                              ? 'bg-rose-50 text-rose-700 border border-rose-200'
-                              : 'bg-slate-100 text-slate-600'
-                          }`}
-                        >
-                          {pol.required ? 'Compulsory Acknowledgement' : 'Optional'}
-                        </span>
+                  {policies.map((pol) => {
+                    const downloadUrl =
+                      pol.pdfUrl && pol.pdfUrl.startsWith('/api/media/')
+                        ? `${pol.pdfUrl}?download=1`
+                        : pol.pdfUrl;
+                    return (
+                      <div key={pol.id} className="p-3.5 rounded-xl bg-white border border-slate-200 text-xs space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-slate-900">{pol.title}</span>
+                          <span
+                            className={`text-[10px] font-semibold px-2 py-0.5 rounded-full shrink-0 ${
+                              pol.required
+                                ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                                : 'bg-slate-100 text-slate-600'
+                            }`}
+                          >
+                            {pol.required ? 'Required · Unlocks Submit' : 'Optional'}
+                          </span>
+                        </div>
+                        {pol.pdfUrl && (
+                          <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-slate-50 border border-slate-200/80">
+                            <span className="inline-flex items-center space-x-1.5 font-semibold text-slate-800 truncate">
+                              <FileText className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                              <span className="truncate">{pol.pdfName || 'Trip Policies.pdf'}</span>
+                            </span>
+                            <div className="flex items-center space-x-2 shrink-0">
+                              <a
+                                href={pol.pdfUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 text-[11px] font-semibold"
+                              >
+                                <ExternalLink className="w-3 h-3" />
+                                <span>View PDF</span>
+                              </a>
+                              {downloadUrl && (
+                                <a
+                                  href={downloadUrl}
+                                  download={pol.pdfName || 'trip-policies.pdf'}
+                                  className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-semibold"
+                                >
+                                  <Download className="w-3 h-3" />
+                                  <span>Download</span>
+                                </a>
+                              )}
+                            </div>
+                          </div>
+                        )}
+                        {pol.content && <p className="text-slate-600 whitespace-pre-line">{pol.content}</p>}
+                        {pol.required && (
+                          <p className="text-[11px] text-slate-600">
+                            Checkbox: <span className="font-medium text-slate-800">{pol.checkboxLabel || 'I have read and agree to all trip policies and details.'}</span>
+                          </p>
+                        )}
                       </div>
-                      <p className="text-slate-600 mt-1">{pol.content}</p>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>

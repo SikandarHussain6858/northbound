@@ -16,7 +16,12 @@ import {
   Copy,
   ShieldCheck,
   CreditCard,
-  Infinity as InfinityIcon
+  Infinity as InfinityIcon,
+  FileText,
+  ExternalLink,
+  Star,
+  ChevronLeft,
+  ChevronRight
 } from 'lucide-react';
 import {
   Trip,
@@ -87,6 +92,51 @@ const QUESTION_PRESETS: {
   }
 ];
 
+const DEFAULT_POLICY_ID = 'trip-policy-pdf';
+const DEFAULT_POLICY_TITLE = 'Trip Policies & Details';
+const DEFAULT_POLICY_ACK_LABEL = 'I have read and agree to all trip policies and details.';
+const MAX_POLICY_PDF_BYTES = 3 * 1024 * 1024;
+const MAX_COVER_PHOTOS = 10;
+
+function extractCoverImages(trip?: Trip | null): string[] {
+  if (!trip) return [];
+  const raw = [trip.image, ...(trip.additionalImages || [])];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push(trimmed);
+    if (out.length >= MAX_COVER_PHOTOS) break;
+  }
+  return out;
+}
+
+function extractPolicyState(list?: TripPolicy[]): {
+  policyId: string;
+  pdfUrl: string;
+  pdfName: string;
+  required: boolean;
+  checkboxLabel: string;
+  legacyPolicies: TripPolicy[];
+} {
+  const items = Array.isArray(list) ? list : [];
+  const primary = items.find(
+    (p) => Boolean(p.pdfUrl) || p.id === DEFAULT_POLICY_ID || Boolean(p.checkboxLabel)
+  );
+  const legacyPolicies = primary ? items.filter((p) => p !== primary) : [...items];
+  return {
+    policyId: primary?.id || DEFAULT_POLICY_ID,
+    pdfUrl: primary?.pdfUrl || '',
+    pdfName: primary?.pdfName || '',
+    required: primary ? Boolean(primary.required) : false,
+    checkboxLabel: primary?.checkboxLabel || DEFAULT_POLICY_ACK_LABEL,
+    legacyPolicies
+  };
+}
+
 function hasChoices(type: CustomFieldType): boolean {
   return type === 'multiple_choice' || type === 'checkboxes' || type === 'dropdown' || type === 'select';
 }
@@ -109,8 +159,8 @@ export const TripFormModal: React.FC<TripFormModalProps> = ({
   const [datesDisplay, setDatesDisplay] = useState(initialTrip?.dates || '');
   const [pricePerPerson, setPricePerPerson] = useState<number>(initialTrip?.pricePerPerson || 75000);
   const [status, setStatus] = useState<TripStatus>(initialTrip?.status || 'Draft');
-  const [image, setImage] = useState(initialTrip?.image || '');
-  const [imageLoadError, setImageLoadError] = useState(false);
+  const [coverImages, setCoverImages] = useState<string[]>(() => extractCoverImages(initialTrip));
+  const [imageUrlInput, setImageUrlInput] = useState('');
   const [badge, setBadge] = useState(initialTrip?.badge || 'Open Registration');
   const [totalSeatsInput, setTotalSeatsInput] = useState<string>(
     initialTrip?.totalSeats && initialTrip.totalSeats > 0 ? String(initialTrip.totalSeats) : ''
@@ -125,6 +175,7 @@ export const TripFormModal: React.FC<TripFormModalProps> = ({
 
   // Device Upload & Custom Questionnaire States
   const [uploadingImage, setUploadingImage] = useState(false);
+  const [uploadProgressText, setUploadProgressText] = useState('');
   const [uploadError, setUploadError] = useState('');
   const [customFields, setCustomFields] = useState<TripCustomField[]>(
     initialTrip?.customFields ? [...initialTrip.customFields] : []
@@ -143,8 +194,16 @@ export const TripFormModal: React.FC<TripFormModalProps> = ({
   const [paymentInstructions, setPaymentInstructions] = useState<string>(
     initialTrip?.paymentInstructions || ''
   );
-  const [policies, setPolicies] = useState<TripPolicy[]>(
-    initialTrip?.policies ? [...initialTrip.policies] : []
+  const initialPolicyState = extractPolicyState(initialTrip?.policies);
+  const [policyId, setPolicyId] = useState<string>(initialPolicyState.policyId);
+  const [policyPdfUrl, setPolicyPdfUrl] = useState<string>(initialPolicyState.pdfUrl);
+  const [policyPdfName, setPolicyPdfName] = useState<string>(initialPolicyState.pdfName);
+  const [policyAckRequired, setPolicyAckRequired] = useState<boolean>(initialPolicyState.required);
+  const [policyAckLabel, setPolicyAckLabel] = useState<string>(initialPolicyState.checkboxLabel);
+  const [uploadingPolicyPdf, setUploadingPolicyPdf] = useState(false);
+  const [policyUploadError, setPolicyUploadError] = useState('');
+  const [legacyPolicies, setLegacyPolicies] = useState<TripPolicy[]>(
+    initialPolicyState.legacyPolicies
   );
 
   // Arrays
@@ -221,8 +280,11 @@ export const TripFormModal: React.FC<TripFormModalProps> = ({
     setDatesDisplay(initialTrip?.dates || '');
     setPricePerPerson(initialTrip?.pricePerPerson ?? 75000);
     setStatus(initialTrip?.status || 'Draft');
-    setImage(initialTrip?.image || '');
-    setImageLoadError(false);
+    setCoverImages(extractCoverImages(initialTrip));
+    setImageUrlInput('');
+    setUploadingImage(false);
+    setUploadProgressText('');
+    setUploadError('');
     setBadge(initialTrip?.badge || 'Open Registration');
     setTotalSeatsInput(
       initialTrip?.totalSeats && initialTrip.totalSeats > 0 ? String(initialTrip.totalSeats) : ''
@@ -237,7 +299,15 @@ export const TripFormModal: React.FC<TripFormModalProps> = ({
     setReceiptUploadEnabled(initialTrip?.receiptUploadEnabled ?? true);
     setReceiptUploadRequired(initialTrip?.receiptUploadRequired ?? false);
     setPaymentInstructions(initialTrip?.paymentInstructions || '');
-    setPolicies(initialTrip?.policies ? [...initialTrip.policies] : []);
+    const syncedPolicy = extractPolicyState(initialTrip?.policies);
+    setPolicyId(syncedPolicy.policyId);
+    setPolicyPdfUrl(syncedPolicy.pdfUrl);
+    setPolicyPdfName(syncedPolicy.pdfName);
+    setPolicyAckRequired(syncedPolicy.required);
+    setPolicyAckLabel(syncedPolicy.checkboxLabel);
+    setUploadingPolicyPdf(false);
+    setPolicyUploadError('');
+    setLegacyPolicies(syncedPolicy.legacyPolicies);
     setActivities(
       initialTrip?.activities && initialTrip.activities.length > 0
         ? initialTrip.activities
@@ -335,22 +405,89 @@ export const TripFormModal: React.FC<TripFormModalProps> = ({
   };
 
   const handleDeviceImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const files = Array.from(e.target.files ?? []);
+    if (files.length === 0) return;
 
     setUploadError('');
+    const remainingSlots = MAX_COVER_PHOTOS - coverImages.length;
+    if (remainingSlots <= 0) {
+      setUploadError(`You can upload up to ${MAX_COVER_PHOTOS} cover photos per trip.`);
+      e.target.value = '';
+      return;
+    }
+
+    const batch = files.slice(0, remainingSlots);
+    const wasTruncated = files.length > remainingSlots;
+
     setUploadingImage(true);
     try {
-      const optimizedDataUrl = await fileToOptimizedDataUrl(file, 1200, 0.82);
-      const uploaded = await api.uploadAdminMedia(optimizedDataUrl, file.name);
-      setImage(uploaded.url);
-      setImageLoadError(false);
+      const uploadedUrls: string[] = [];
+      for (let i = 0; i < batch.length; i++) {
+        setUploadProgressText(`Uploading ${i + 1} of ${batch.length}...`);
+        const file = batch[i];
+        const optimizedDataUrl = await fileToOptimizedDataUrl(file, 1200, 0.82);
+        const uploaded = await api.uploadAdminMedia(optimizedDataUrl, file.name);
+        uploadedUrls.push(uploaded.url);
+      }
+      setCoverImages((prev) => {
+        const seen = new Set(prev);
+        const next = [...prev];
+        for (const url of uploadedUrls) {
+          if (!seen.has(url)) {
+            seen.add(url);
+            next.push(url);
+          }
+        }
+        return next.slice(0, MAX_COVER_PHOTOS);
+      });
+      if (wasTruncated) {
+        setUploadError(`Added ${batch.length} photo(s). Maximum of ${MAX_COVER_PHOTOS} cover photos reached.`);
+      }
     } catch {
-      setUploadError('Failed to upload image file. Please choose a JPG, PNG or WEBP image.');
+      setUploadError('Failed to upload one or more images. Please choose JPG, PNG, or WEBP files.');
     } finally {
       setUploadingImage(false);
+      setUploadProgressText('');
       e.target.value = '';
     }
+  };
+
+  const handleAddImageUrl = () => {
+    const trimmed = imageUrlInput.trim();
+    if (!trimmed) return;
+    setUploadError('');
+    if (coverImages.length >= MAX_COVER_PHOTOS) {
+      setUploadError(`You can add up to ${MAX_COVER_PHOTOS} cover photos per trip.`);
+      return;
+    }
+    if (coverImages.includes(trimmed)) {
+      setUploadError('This image URL is already in the cover photo list.');
+      return;
+    }
+    setCoverImages((prev) => [...prev, trimmed]);
+    setImageUrlInput('');
+  };
+
+  const setPrimaryCover = (index: number) => {
+    if (index <= 0 || index >= coverImages.length) return;
+    setCoverImages((prev) => {
+      const selected = prev[index];
+      return [selected, ...prev.filter((_, i) => i !== index)];
+    });
+  };
+
+  const moveCoverImage = (index: number, direction: -1 | 1) => {
+    const target = index + direction;
+    if (target < 0 || target >= coverImages.length) return;
+    setCoverImages((prev) => {
+      const next = [...prev];
+      [next[index], next[target]] = [next[target], next[index]];
+      return next;
+    });
+  };
+
+  const removeCoverImage = (index: number) => {
+    setCoverImages((prev) => prev.filter((_, i) => i !== index));
   };
 
   // Custom Fields Helpers
@@ -407,28 +544,62 @@ export const TripFormModal: React.FC<TripFormModalProps> = ({
   };
 
   // Policies Helpers
-  const addPolicy = () => {
-    setPolicies((prev) => [
-      ...prev,
-      {
-        id: `pol-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-        title: 'Cancellation & Safety Policy',
-        content: 'Participants must follow expedition lead instructions and carry valid identification.',
-        required: true
+  const handlePolicyPdfUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setPolicyUploadError('');
+    const isPdf =
+      file.type.toLowerCase() === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+    if (!isPdf) {
+      setPolicyUploadError('Please select a valid PDF (.pdf) file.');
+      e.target.value = '';
+      return;
+    }
+    if (file.size === 0 || file.size > MAX_POLICY_PDF_BYTES) {
+      setPolicyUploadError('Policy PDF must be between 1 byte and 3 MB.');
+      e.target.value = '';
+      return;
+    }
+
+    setUploadingPolicyPdf(true);
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const raw = typeof reader.result === 'string' ? reader.result : '';
+          if (!raw) {
+            reject(new Error('Could not read the selected PDF file.'));
+            return;
+          }
+          const normalized = raw.startsWith('data:application/pdf;base64,')
+            ? raw
+            : raw.replace(/^data:[^;]*;base64,/i, 'data:application/pdf;base64,');
+          resolve(normalized);
+        };
+        reader.onerror = () => reject(new Error('Could not read the selected PDF file.'));
+        reader.readAsDataURL(file);
+      });
+
+      const uploaded = await api.uploadAdminMedia(dataUrl, file.name);
+      setPolicyPdfUrl(uploaded.url);
+      setPolicyPdfName(file.name);
+      setPolicyAckRequired(true);
+      if (!policyAckLabel.trim()) {
+        setPolicyAckLabel(DEFAULT_POLICY_ACK_LABEL);
       }
-    ]);
+    } catch (err) {
+      setPolicyUploadError(
+        err instanceof Error ? err.message : 'Failed to upload policy PDF. Please try again.'
+      );
+    } finally {
+      setUploadingPolicyPdf(false);
+      e.target.value = '';
+    }
   };
 
-  const updatePolicy = (index: number, updates: Partial<TripPolicy>) => {
-    setPolicies((prev) => {
-      const next = [...prev];
-      next[index] = { ...next[index], ...updates };
-      return next;
-    });
-  };
-
-  const removePolicy = (index: number) => {
-    setPolicies((prev) => prev.filter((_, i) => i !== index));
+  const removeLegacyPolicy = (index: number) => {
+    setLegacyPolicies((prev) => prev.filter((_, i) => i !== index));
   };
 
   // Itinerary Helpers
@@ -486,8 +657,9 @@ export const TripFormModal: React.FC<TripFormModalProps> = ({
       registrationOpen,
       badge,
       badgeColor,
-      image: image.trim(),
+      image: coverImages[0] || '',
       fallbackImage: '',
+      additionalImages: coverImages.slice(1),
       description,
       activities: activities.map((a) => a.trim()).filter(Boolean),
       highlights: highlights.filter((h) => h.trim().length > 0),
@@ -495,7 +667,23 @@ export const TripFormModal: React.FC<TripFormModalProps> = ({
       included: included.filter((i) => i.trim().length > 0),
       excluded: excluded.filter((i) => i.trim().length > 0),
       instructions: instructions.filter((i) => i.trim().length > 0),
-      policies: policies.filter((p) => p.title.trim().length > 0 || p.content.trim().length > 0),
+      policies: [
+        ...(policyPdfUrl || policyAckRequired
+          ? [
+              {
+                id: policyId || DEFAULT_POLICY_ID,
+                title: DEFAULT_POLICY_TITLE,
+                content: '',
+                checkboxLabel: policyAckLabel.trim() || DEFAULT_POLICY_ACK_LABEL,
+                required: policyAckRequired,
+                ...(policyPdfUrl
+                  ? { pdfUrl: policyPdfUrl, pdfName: policyPdfName || 'Trip-Policies.pdf' }
+                  : {})
+              }
+            ]
+          : []),
+        ...legacyPolicies.filter((p) => p.title.trim().length > 0 || p.content.trim().length > 0)
+      ],
       receiptUploadEnabled,
       receiptUploadRequired: receiptUploadEnabled ? receiptUploadRequired : false,
       paymentInstructions: paymentInstructions.trim() || undefined,
@@ -533,8 +721,8 @@ export const TripFormModal: React.FC<TripFormModalProps> = ({
       setStep(1);
       return;
     }
-    if (!image.trim()) {
-      setError('Please upload or enter a cover image for this trip.');
+    if (coverImages.length === 0) {
+      setError('Please upload or add at least one cover photo for this trip.');
       setStep(2);
       return;
     }
@@ -597,7 +785,7 @@ export const TripFormModal: React.FC<TripFormModalProps> = ({
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 sm:gap-2">
               {[
                 { id: 1 as const, label: '1. Basics & Dates' },
-                { id: 2 as const, label: '2. Cover Photo' },
+                { id: 2 as const, label: '2. Cover Photos' },
                 { id: 3 as const, label: '3. Activities & Plan' },
                 { id: 4 as const, label: '4. Form Builder' },
                 { id: 5 as const, label: '5. Policies & Pay' }
@@ -854,98 +1042,184 @@ export const TripFormModal: React.FC<TripFormModalProps> = ({
                 </div>
               </div>
 
-              {/* STEP 2: COVER PHOTO */}
+              {/* STEP 2: COVER PHOTOS */}
               <div className={step === 2 ? 'space-y-6' : 'hidden'}>
                 <div className="bg-slate-50/70 p-5 rounded-2xl border border-slate-100 space-y-4">
-                  <div className="flex items-center justify-between">
-                    <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center space-x-2">
-                      <ImageIcon className="w-4 h-4 text-slate-700" />
-                      <span>Custom Cover Image</span>
-                    </h4>
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center space-x-2">
+                        <ImageIcon className="w-4 h-4 text-slate-700" />
+                        <span>Trip Cover Photos</span>
+                      </h4>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        Upload multiple photos. The first photo is the Primary Cover shown on trip cards; additional photos appear in the trip gallery &amp; hover preview.
+                      </p>
+                    </div>
+                    <span className="px-2.5 py-1 rounded-full bg-white border border-slate-200 text-[11px] font-semibold text-slate-700 shrink-0">
+                      {coverImages.length} / {MAX_COVER_PHOTOS} photos
+                    </span>
                   </div>
 
                   {uploadError && (
-                    <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs">
-                      {uploadError}
+                    <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center space-x-2">
+                      <AlertCircle className="w-4 h-4 shrink-0" />
+                      <span>{uploadError}</span>
                     </div>
                   )}
 
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-5 items-start">
-                    <div className="sm:col-span-2 space-y-4">
-                      <div className="p-4 rounded-2xl border-2 border-dashed border-slate-300 bg-white hover:border-slate-400 transition-colors">
-                        <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
-                          <div className="flex items-center space-x-3 text-center sm:text-left">
-                            <div className="w-10 h-10 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center flex-shrink-0">
-                              {uploadingImage ? (
-                                <div className="w-5 h-5 border-2 border-slate-600 border-t-transparent rounded-full animate-spin" />
-                              ) : (
-                                <Upload className="w-5 h-5" />
-                              )}
-                            </div>
-                            <div>
-                              <div className="text-xs font-bold text-slate-900">
-                                Upload Cover Image from Device
-                              </div>
-                              <div className="text-[11px] text-slate-500">
-                                JPG, PNG, WEBP — saved securely to Northbound media storage
-                              </div>
-                            </div>
+                  {/* Multi-file upload dropzone */}
+                  <div className="p-4 rounded-2xl border-2 border-dashed border-slate-300 bg-white hover:border-slate-400 transition-colors">
+                    <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
+                      <div className="flex items-center space-x-3 text-center sm:text-left">
+                        <div className="w-10 h-10 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center flex-shrink-0">
+                          {uploadingImage ? (
+                            <div className="w-5 h-5 border-2 border-slate-600 border-t-transparent rounded-full animate-spin" />
+                          ) : (
+                            <Upload className="w-5 h-5" />
+                          )}
+                        </div>
+                        <div>
+                          <div className="text-xs font-bold text-slate-900">
+                            Upload Cover Photos from Device
                           </div>
-
-                          <label className="cursor-pointer inline-flex items-center space-x-1.5 px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl shadow-xs transition-all active:scale-95">
-                            <Upload className="w-3.5 h-3.5" />
-                            <span>{uploadingImage ? 'Uploading...' : 'Browse Photo'}</span>
-                            <input
-                              type="file"
-                              accept="image/*"
-                              disabled={uploadingImage}
-                              onChange={handleDeviceImageUpload}
-                              className="hidden"
-                            />
-                          </label>
+                          <div className="text-[11px] text-slate-500">
+                            Select one or multiple JPG, PNG, WEBP images — saved securely to Northbound media storage
+                          </div>
                         </div>
                       </div>
 
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-700 mb-1">
-                          Or Image URL / Path
-                        </label>
+                      <label
+                        className={`inline-flex items-center space-x-1.5 px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl shadow-xs transition-all active:scale-95 shrink-0 ${
+                          uploadingImage || coverImages.length >= MAX_COVER_PHOTOS
+                            ? 'opacity-50 cursor-not-allowed'
+                            : 'cursor-pointer'
+                        }`}
+                      >
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>{uploadProgressText || (uploadingImage ? 'Uploading...' : 'Browse Photos')}</span>
                         <input
-                          type="text"
-                          value={image}
-                          onChange={(e) => {
-                            setImage(e.target.value);
-                            setImageLoadError(false);
-                          }}
-                          placeholder="https://... or upload a cover photo above"
-                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900/30 bg-white"
+                          type="file"
+                          accept="image/*"
+                          multiple
+                          disabled={uploadingImage || coverImages.length >= MAX_COVER_PHOTOS}
+                          onChange={(e) => void handleDeviceImageUpload(e)}
+                          className="hidden"
                         />
-                      </div>
-                    </div>
-
-                    <div className="w-full h-44 rounded-2xl overflow-hidden border border-slate-200 bg-slate-100 relative shadow-xs flex items-center justify-center">
-                      {image.trim() && !imageLoadError ? (
-                        <>
-                          <img
-                            src={image}
-                            alt="Cover preview"
-                            onError={() => setImageLoadError(true)}
-                            className="w-full h-full object-cover"
-                          />
-                          <div className="absolute bottom-2 right-2 bg-black/70 text-white text-[10px] font-semibold px-2 py-0.5 rounded-md">
-                            Live Preview
-                          </div>
-                        </>
-                      ) : (
-                        <div className="flex flex-col items-center justify-center text-center px-4 text-slate-400">
-                          <ImageIcon className="w-7 h-7 mb-1.5" />
-                          <span className="text-xs font-medium text-slate-500">
-                            {image.trim() ? 'Image failed to load' : 'No cover photo yet'}
-                          </span>
-                        </div>
-                      )}
+                      </label>
                     </div>
                   </div>
+
+                  {/* Add Image by URL / Path */}
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-end gap-2">
+                    <div className="flex-1">
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Or Add Image URL / Path
+                      </label>
+                      <input
+                        type="text"
+                        value={imageUrlInput}
+                        onChange={(e) => setImageUrlInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleAddImageUrl();
+                          }
+                        }}
+                        placeholder="https://... or /photos/hunza-autumn.jpg"
+                        className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900/30 bg-white"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleAddImageUrl}
+                      disabled={!imageUrlInput.trim() || coverImages.length >= MAX_COVER_PHOTOS}
+                      className="inline-flex items-center justify-center space-x-1.5 px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 text-xs font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Add URL</span>
+                    </button>
+                  </div>
+
+                  {/* Cover Photo Grid */}
+                  {coverImages.length === 0 ? (
+                    <div className="p-8 rounded-2xl border border-dashed border-slate-300 bg-white text-center text-slate-400">
+                      <ImageIcon className="w-8 h-8 mx-auto mb-2 opacity-60" />
+                      <p className="text-xs font-medium text-slate-500">
+                        No cover photos added yet. Upload photos or paste an image URL above.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                      {coverImages.map((url, idx) => (
+                        <div
+                          key={`${url}-${idx}`}
+                          className={`group rounded-2xl overflow-hidden border bg-white shadow-xs flex flex-col ${
+                            idx === 0 ? 'border-emerald-400 ring-2 ring-emerald-500/20' : 'border-slate-200'
+                          }`}
+                        >
+                          <div className="relative h-32 bg-slate-100 overflow-hidden">
+                            <img
+                              src={url}
+                              alt={`Cover photo ${idx + 1}`}
+                              className="w-full h-full object-cover"
+                            />
+                            <span
+                              className={`absolute top-2 left-2 text-[10px] font-bold px-2 py-0.5 rounded-full shadow-xs ${
+                                idx === 0
+                                  ? 'bg-emerald-700 text-white'
+                                  : 'bg-black/65 text-white'
+                              }`}
+                            >
+                              {idx === 0 ? 'Primary Cover' : `Photo ${idx + 1}`}
+                            </span>
+                          </div>
+
+                          <div className="p-2 flex items-center justify-between gap-1 border-t border-slate-100">
+                            <div className="flex items-center space-x-1">
+                              {idx > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => setPrimaryCover(idx)}
+                                  className="inline-flex items-center space-x-1 px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 text-[10px] font-semibold transition-colors"
+                                  title="Make Primary Cover"
+                                >
+                                  <Star className="w-3 h-3" />
+                                  <span>Primary</span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => moveCoverImage(idx, -1)}
+                                disabled={idx === 0}
+                                className="p-1 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 disabled:opacity-30"
+                                title="Move Left"
+                              >
+                                <ChevronLeft className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => moveCoverImage(idx, 1)}
+                                disabled={idx === coverImages.length - 1}
+                                className="p-1 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 disabled:opacity-30"
+                                title="Move Right"
+                              >
+                                <ChevronRight className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() => removeCoverImage(idx)}
+                              className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+                              title="Remove Photo"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -1410,66 +1684,169 @@ export const TripFormModal: React.FC<TripFormModalProps> = ({
 
                 {/* Trip-Specific Policies */}
                 <div className="bg-slate-50/70 p-5 rounded-2xl border border-slate-100 space-y-4">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center space-x-2">
-                        <ShieldCheck className="w-4 h-4 text-slate-700" />
-                        <span>Trip-Specific Policies &amp; Acknowledgements</span>
-                      </h4>
-                      <p className="text-[11px] text-slate-500 mt-0.5">
-                        Add trip rules, cancellation terms, or safety waivers with compulsory acknowledgement checkboxes.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={addPolicy}
-                      className="inline-flex items-center space-x-1 text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-white px-3 py-1.5 rounded-xl"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>Add Policy</span>
-                    </button>
+                  <div>
+                    <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center space-x-2">
+                      <ShieldCheck className="w-4 h-4 text-slate-700" />
+                      <span>Trip-Specific Policies &amp; Acknowledgements</span>
+                    </h4>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      Upload a PDF containing all trip policies &amp; details and configure the compulsory acknowledgement checkbox that unlocks the Submit button for travelers.
+                    </p>
                   </div>
 
-                  {policies.length === 0 ? (
-                    <div className="p-5 text-center rounded-xl bg-white border border-dashed border-slate-300 text-xs text-slate-500">
-                      No trip-specific policies added yet. Click &quot;Add Policy&quot; to require policy acknowledgements.
+                  {policyUploadError && (
+                    <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center space-x-2">
+                      <AlertCircle className="w-4 h-4 shrink-0" />
+                      <span>{policyUploadError}</span>
+                    </div>
+                  )}
+
+                  {/* Policy PDF Upload Card */}
+                  {policyPdfUrl ? (
+                    <div className="p-4 rounded-xl bg-white border border-emerald-200 flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center space-x-3 min-w-0">
+                        <div className="w-10 h-10 rounded-xl bg-rose-50 border border-rose-100 text-rose-600 flex items-center justify-center shrink-0">
+                          <FileText className="w-5 h-5" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-xs sm:text-sm font-bold text-slate-900 truncate">
+                            {policyPdfName || 'Trip Policies.pdf'}
+                          </p>
+                          <p className="text-[11px] text-emerald-700 font-medium">
+                            PDF uploaded &amp; attached to trip registration
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center space-x-2">
+                        <a
+                          href={policyPdfUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center space-x-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold transition-colors"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          <span>View PDF</span>
+                        </a>
+
+                        <label
+                          className={`inline-flex items-center space-x-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors ${
+                            uploadingPolicyPdf ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
+                          }`}
+                        >
+                          <Upload className="w-3.5 h-3.5" />
+                          <span>{uploadingPolicyPdf ? 'Uploading...' : 'Replace PDF'}</span>
+                          <input
+                            type="file"
+                            accept="application/pdf,.pdf"
+                            disabled={uploadingPolicyPdf}
+                            onChange={(e) => void handlePolicyPdfUpload(e)}
+                            className="sr-only"
+                          />
+                        </label>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPolicyPdfUrl('');
+                            setPolicyPdfName('');
+                          }}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+                          title="Remove Policy PDF"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
                     </div>
                   ) : (
-                    <div className="space-y-3">
-                      {policies.map((pol, idx) => (
-                        <div key={pol.id} className="bg-white p-4 rounded-xl border border-slate-200 space-y-2.5">
-                          <div className="flex items-center justify-between gap-2">
-                            <input
-                              type="text"
-                              value={pol.title}
-                              onChange={(e) => updatePolicy(idx, { title: e.target.value })}
-                              placeholder="Policy Title (e.g. Refund & Cancellation Policy)"
-                              className="flex-1 px-3 py-1.5 rounded-lg border border-slate-200 text-xs sm:text-sm font-semibold"
-                            />
-                            <label className="flex items-center space-x-1.5 text-xs text-slate-700 cursor-pointer shrink-0">
-                              <input
-                                type="checkbox"
-                                checked={pol.required}
-                                onChange={(e) => updatePolicy(idx, { required: e.target.checked })}
-                                className="w-3.5 h-3.5 rounded border-slate-300 text-slate-900"
-                              />
-                              <span className="font-semibold">Compulsory</span>
-                            </label>
-                            <button
-                              type="button"
-                              onClick={() => removePolicy(idx)}
-                              className="p-1 text-slate-400 hover:text-rose-600"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
+                    <label
+                      className={`flex flex-col items-center justify-center p-6 rounded-xl bg-white border border-dashed border-slate-300 hover:border-slate-400 transition-colors text-center ${
+                        uploadingPolicyPdf ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'
+                      }`}
+                    >
+                      <div className="w-10 h-10 rounded-full bg-slate-100 text-slate-700 flex items-center justify-center mb-2">
+                        {uploadingPolicyPdf ? (
+                          <span className="w-4 h-4 border-2 border-slate-700 border-t-transparent rounded-full animate-spin" />
+                        ) : (
+                          <Upload className="w-4 h-4" />
+                        )}
+                      </div>
+                      <span className="text-xs font-bold text-slate-900">
+                        {uploadingPolicyPdf ? 'Uploading PDF...' : 'Upload Policy PDF'}
+                      </span>
+                      <span className="text-[11px] text-slate-500 mt-0.5">
+                        PDF only · Max 3 MB · Contains all trip policies, rules &amp; details
+                      </span>
+                      <input
+                        type="file"
+                        accept="application/pdf,.pdf"
+                        disabled={uploadingPolicyPdf}
+                        onChange={(e) => void handlePolicyPdfUpload(e)}
+                        className="sr-only"
+                      />
+                    </label>
+                  )}
+
+                  {/* Acknowledgement Checkbox Config Card */}
+                  <div className="p-4 rounded-xl bg-white border border-slate-200 space-y-3">
+                    <label className="flex items-start space-x-3 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={policyAckRequired}
+                        onChange={(e) => setPolicyAckRequired(e.target.checked)}
+                        className="w-4 h-4 mt-0.5 rounded border-slate-300 text-slate-900"
+                      />
+                      <div>
+                        <span className="text-xs font-bold text-slate-900 block">
+                          Require acknowledgement checkbox to unlock Submit button
+                        </span>
+                        <span className="text-[11px] text-slate-500">
+                          The registration Submit button stays locked until travelers check this box.
+                        </span>
+                      </div>
+                    </label>
+
+                    {policyAckRequired && (
+                      <div className="pt-1">
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          Checkbox Text Shown to Travelers
+                        </label>
+                        <input
+                          type="text"
+                          value={policyAckLabel}
+                          onChange={(e) => setPolicyAckLabel(e.target.value)}
+                          placeholder={DEFAULT_POLICY_ACK_LABEL}
+                          className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-slate-900/20"
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Legacy Text Policies (if any existed on older trips) */}
+                  {legacyPolicies.length > 0 && (
+                    <div className="space-y-2 pt-1">
+                      <div className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
+                        Existing Text Policies
+                      </div>
+                      {legacyPolicies.map((pol, idx) => (
+                        <div
+                          key={pol.id}
+                          className="bg-white p-3 rounded-xl border border-slate-200 flex items-start justify-between gap-2 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <div className="font-bold text-slate-900">{pol.title}</div>
+                            {pol.content && (
+                              <p className="text-slate-600 mt-0.5 whitespace-pre-line">{pol.content}</p>
+                            )}
                           </div>
-                          <textarea
-                            rows={2}
-                            value={pol.content}
-                            onChange={(e) => updatePolicy(idx, { content: e.target.value })}
-                            placeholder="Policy details..."
-                            className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs"
-                          />
+                          <button
+                            type="button"
+                            onClick={() => removeLegacyPolicy(idx)}
+                            className="p-1 text-slate-400 hover:text-rose-600 shrink-0"
+                            title="Remove text policy"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
                         </div>
                       ))}
                     </div>
@@ -1514,7 +1891,8 @@ export const TripFormModal: React.FC<TripFormModalProps> = ({
                 <button
                   type="submit"
                   form="trip-form"
-                  className="px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 text-xs sm:text-sm font-semibold transition-colors"
+                  disabled={uploadingPolicyPdf || uploadingImage}
+                  className="px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 text-xs sm:text-sm font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   Save Changes
                 </button>
@@ -1532,7 +1910,8 @@ export const TripFormModal: React.FC<TripFormModalProps> = ({
                 <button
                   type="submit"
                   form="trip-form"
-                  className="inline-flex items-center space-x-2 bg-emerald-700 hover:bg-emerald-800 text-white text-xs sm:text-sm font-semibold px-6 py-2.5 rounded-xl shadow-md transition-all active:scale-95"
+                  disabled={uploadingPolicyPdf || uploadingImage}
+                  className="inline-flex items-center space-x-2 bg-emerald-700 hover:bg-emerald-800 text-white text-xs sm:text-sm font-semibold px-6 py-2.5 rounded-xl shadow-md transition-all active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <CheckCircle2 className="w-4 h-4" />
                   <span>{isEditing ? 'Save Changes' : 'Save Trip'}</span>

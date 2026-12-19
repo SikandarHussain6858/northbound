@@ -71,7 +71,7 @@
 - **Columns:** `id` (PK), `company_name`, `tagline`, `introduction`, `contact_email`, `support_phone`, `whatsapp_number`, `office_address`, `social_links_json`, `bank_details_json`, `updated_at`.
 
 #### `media_files` *(Live — Deployment)*
-- **Purpose:** Stores uploaded IBFT payment receipts (`bucket = 'receipts'`, private behind `requireAdminAuth`) and admin-uploaded trip images (`bucket = 'media'`, served publicly with immutable cache headers at `GET /api/media/:id`) in Turso/SQLite.
+- **Purpose:** Stores uploaded IBFT payment receipts (`bucket = 'receipts'`, private behind `requireAdminAuth`), registration form uploads (`bucket = 'form_uploads'`), and admin-uploaded trip images & policy PDFs (`bucket = 'media'`, served publicly with immutable cache headers at `GET /api/media/:id`) in Turso/SQLite.
 - **Columns:** `id` (PK), `bucket`, `filename`, `mime_type`, `data` (`BLOB`), `size_bytes`, `created_at`.
 
 #### `past_trips` *(Live)*

@@ -74,7 +74,9 @@
 
 ### Phase 2 (V2) — Trip Management, Manifest Export & Sheets Mirror `[LIVE - V2]`
 - `GET /api/admin/trips` — List all trips (`Draft`, `Published`, `Completed`) with live `bookedSeats` & `spotsLeft`.
-- `POST /api/admin/trips` — Create a new expedition (including `customFields` questionnaire schema).
+- `GET /api/media/:id` — Public endpoint serving admin-uploaded trip images and trip policy PDFs (`inline` by default, `attachment` with `?download=1`) with immutable cache headers.
+- `POST /api/admin/media` — Admin-protected upload endpoint accepting JPG, PNG, WEBP, GIF images and `application/pdf` policy documents (`<= 3 MB`, base64 JSON).
+- `POST /api/admin/trips` — Create a new expedition (including `customFields` questionnaire schema and `policies` with optional PDF attachment + acknowledgement checkbox).
 - `PUT /api/admin/trips/:id` — Update trip details, pricing, capacity, status, `whatsappGroupLink`, or `customFields`.
 - `PATCH /api/admin/trips/:id/status` — Quick Publish / Unpublish / Archive / Mark Completed toggle.
 - `PATCH /api/admin/trips/:id/registration` — Toggle `registrationOpen` (Google-Form-style accepting responses switch).

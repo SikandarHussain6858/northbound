@@ -10,7 +10,10 @@ import {
   ShieldCheck,
   CreditCard,
   FileText,
-  X
+  X,
+  Lock,
+  Download,
+  ExternalLink
 } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
 import { api, notifyTripsRefresh, type FileUploadPayload } from '../services/api';
@@ -90,6 +93,7 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
   useEffect(() => {
     if (!isOpen || !trip) return;
     setLiveTrip(trip);
+    setPolicyAcks({});
     setIdempotencyKey(
       typeof crypto !== 'undefined' && crypto.randomUUID
         ? crypto.randomUUID()
@@ -132,6 +136,10 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
   const receiptRequired = receiptEnabled && Boolean(activeTrip.receiptUploadRequired);
   const isClosed = activeTrip.registrationOpen === false;
   const isSoldOut = !activeTrip.unlimitedCapacity && (activeTrip.spotsLeft ?? 0) <= 0;
+  const activePolicies = activeTrip.policies || [];
+  const requiredPolicies = activePolicies.filter((pol) => pol.required);
+  const allRequiredPoliciesAccepted = requiredPolicies.every((pol) => Boolean(policyAcks[pol.id]));
+  const isSubmitLockedByPolicies = requiredPolicies.length > 0 && !allRequiredPoliciesAccepted;
 
   const handleCustomAnswerChange = (
     fieldId: string,
@@ -799,7 +807,7 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
               )}
 
               {/* Trip Policies & Compulsory Acknowledgements */}
-              {activeTrip.policies && activeTrip.policies.length > 0 && (
+              {activePolicies.length > 0 && (
                 <div className="bg-slate-50/80 p-4 rounded-2xl border border-slate-200/80 space-y-3">
                   <h4 className="text-xs font-bold text-[#0F162A] uppercase tracking-wider flex items-center space-x-1.5">
                     <ShieldCheck className="w-4 h-4 text-slate-700" />
@@ -807,27 +815,87 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
                   </h4>
 
                   <div className="space-y-2.5">
-                    {activeTrip.policies.map((pol) => (
-                      <div key={pol.id} className="p-3 rounded-xl bg-white border border-slate-200 space-y-2">
-                        <div className="text-xs font-bold text-slate-900">{pol.title}</div>
-                        <p className="text-[11px] text-slate-600 leading-relaxed">{pol.content}</p>
-                        <label className="flex items-start space-x-2 cursor-pointer pt-1">
-                          <input
-                            type="checkbox"
-                            required={pol.required}
-                            checked={Boolean(policyAcks[pol.id])}
-                            onChange={(e) =>
-                              setPolicyAcks((prev) => ({ ...prev, [pol.id]: e.target.checked }))
-                            }
-                            className="w-4 h-4 mt-0.5 rounded border-slate-300 text-slate-900"
-                          />
-                          <span className="text-xs font-medium text-slate-800">
-                            I have read and agree to this policy{' '}
-                            {pol.required && <span className="text-rose-500 font-bold">*</span>}
-                          </span>
-                        </label>
-                      </div>
-                    ))}
+                    {activePolicies.map((pol) => {
+                      const downloadUrl =
+                        pol.pdfUrl && pol.pdfUrl.startsWith('/api/media/')
+                          ? `${pol.pdfUrl}?download=1`
+                          : pol.pdfUrl;
+                      const ackLabel =
+                        pol.checkboxLabel ||
+                        (pol.pdfUrl
+                          ? 'I have read and agree to all trip policies and details.'
+                          : 'I have read and agree to this policy');
+                      const showCheckbox = pol.required || !pol.pdfUrl;
+
+                      return (
+                        <div key={pol.id} className="p-3.5 rounded-xl bg-white border border-slate-200 space-y-2.5">
+                          {pol.pdfUrl ? (
+                            <div className="flex flex-wrap items-center justify-between gap-2.5 p-2.5 rounded-lg bg-slate-50 border border-slate-200/80">
+                              <div className="flex items-center space-x-2.5 min-w-0">
+                                <div className="w-8 h-8 rounded-lg bg-rose-50 border border-rose-100 text-rose-600 flex items-center justify-center shrink-0">
+                                  <FileText className="w-4 h-4" />
+                                </div>
+                                <div className="min-w-0">
+                                  <div className="text-xs font-bold text-slate-900 truncate">
+                                    {pol.pdfName || pol.title || 'Trip Policies & Details.pdf'}
+                                  </div>
+                                  <div className="text-[11px] text-slate-500">
+                                    Official trip policies &amp; details (PDF)
+                                  </div>
+                                </div>
+                              </div>
+                              <div className="flex items-center space-x-2 shrink-0">
+                                <a
+                                  href={pol.pdfUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center space-x-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-800 text-[11px] font-semibold transition-colors"
+                                >
+                                  <ExternalLink className="w-3 h-3" />
+                                  <span>View PDF</span>
+                                </a>
+                                {downloadUrl && (
+                                  <a
+                                    href={downloadUrl}
+                                    download={pol.pdfName || 'trip-policies.pdf'}
+                                    className="inline-flex items-center space-x-1 px-2.5 py-1.5 rounded-lg bg-[#0F162A] hover:bg-[#1E293B] text-white text-[11px] font-semibold transition-colors"
+                                  >
+                                    <Download className="w-3 h-3" />
+                                    <span>Download</span>
+                                  </a>
+                                )}
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="text-xs font-bold text-slate-900">{pol.title}</div>
+                          )}
+
+                          {pol.content && (
+                            <p className="text-[11px] text-slate-600 leading-relaxed whitespace-pre-line">
+                              {pol.content}
+                            </p>
+                          )}
+
+                          {showCheckbox && (
+                            <label className="flex items-start space-x-2 cursor-pointer pt-0.5">
+                              <input
+                                type="checkbox"
+                                required={pol.required}
+                                checked={Boolean(policyAcks[pol.id])}
+                                onChange={(e) =>
+                                  setPolicyAcks((prev) => ({ ...prev, [pol.id]: e.target.checked }))
+                                }
+                                className="w-4 h-4 mt-0.5 rounded border-slate-300 text-slate-900"
+                              />
+                              <span className="text-xs font-medium text-slate-800">
+                                {ackLabel}{' '}
+                                {pol.required && <span className="text-rose-500 font-bold">*</span>}
+                              </span>
+                            </label>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -845,15 +913,27 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
                 />
               </div>
 
+              {isSubmitLockedByPolicies && (
+                <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2.5 flex items-center space-x-2">
+                  <Lock className="w-3.5 h-3.5 shrink-0" />
+                  <span>Please tick the policy acknowledgement checkbox above to unlock submission.</span>
+                </p>
+              )}
+
               <button
                 type="submit"
-                disabled={isSubmitting}
+                disabled={isSubmitting || isSubmitLockedByPolicies}
                 className="w-full bg-[#0F162A] hover:bg-[#1E293B] text-white font-medium py-3.5 rounded-xl shadow-lg transition-all mt-4 text-sm active:scale-98 disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center space-x-2"
               >
                 {isSubmitting ? (
                   <>
                     <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
                     <span>Submitting Registration...</span>
+                  </>
+                ) : isSubmitLockedByPolicies ? (
+                  <>
+                    <Lock className="w-4 h-4" />
+                    <span>Acknowledge Policy to Unlock Submit</span>
                   </>
                 ) : (
                   <span>Submit Registration</span>
