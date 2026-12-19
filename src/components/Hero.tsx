@@ -36,23 +36,24 @@ const AMBIENT_HERO_PHOTOS = [
 
 export const Hero: React.FC<HeroProps> = ({ onFindOutMore, onBookTrip }) => {
   const { trips } = usePublicTrips();
-  const [activeIndex, setActiveIndex] = useState(0);
+  const [ambientIndex, setAmbientIndex] = useState(0);
+  const [selectedTripIndex, setSelectedTripIndex] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
 
   const publishedTrips = trips.filter((t) => t.status === 'Published');
   const hasPublishedTrips = publishedTrips.length > 0;
   const heroTrips = hasPublishedTrips ? publishedTrips.slice(0, 4) : [];
-  const slideCount = hasPublishedTrips ? heroTrips.length : AMBIENT_HERO_PHOTOS.length;
-  const safeIndex = activeIndex < slideCount ? activeIndex : 0;
-  const activeTrip = hasPublishedTrips ? heroTrips[safeIndex] : null;
+  const safeAmbientIndex = ambientIndex < AMBIENT_HERO_PHOTOS.length ? ambientIndex : 0;
+  const safeTripIndex = selectedTripIndex < heroTrips.length ? selectedTripIndex : 0;
+  const activeTrip = hasPublishedTrips ? heroTrips[safeTripIndex] : null;
 
   useEffect(() => {
-    if (slideCount <= 1 || isPaused) return;
+    if (AMBIENT_HERO_PHOTOS.length <= 1 || isPaused) return;
     const timer = window.setInterval(() => {
-      setActiveIndex((prev) => (prev + 1) % slideCount);
+      setAmbientIndex((prev) => (prev + 1) % AMBIENT_HERO_PHOTOS.length);
     }, 5500);
     return () => window.clearInterval(timer);
-  }, [slideCount, isPaused]);
+  }, [isPaused]);
 
   const scrollToSubscribe = () => {
     document.getElementById('subscribe')?.scrollIntoView({ behavior: 'smooth' });
@@ -62,9 +63,8 @@ export const Hero: React.FC<HeroProps> = ({ onFindOutMore, onBookTrip }) => {
     <section className="relative w-full min-h-[100svh] lg:min-h-[760px] overflow-hidden bg-[#0F162A] text-white flex flex-col justify-between">
       {/* Full-Screen Real Photography Backdrop with Crossfade + Scale Settle */}
       <div className="absolute inset-0 z-0">
-        {(hasPublishedTrips ? heroTrips : AMBIENT_HERO_PHOTOS).map((slide, idx) => {
-          const isCurrent = idx === safeIndex;
-          const altText = 'title' in slide ? slide.title : slide.label;
+        {AMBIENT_HERO_PHOTOS.map((slide, idx) => {
+          const isCurrent = idx === safeAmbientIndex;
           return (
             <div
               key={slide.id}
@@ -72,16 +72,14 @@ export const Hero: React.FC<HeroProps> = ({ onFindOutMore, onBookTrip }) => {
                 isCurrent ? 'opacity-100 scale-100' : 'opacity-0 scale-[1.04] pointer-events-none'
               }`}
             >
-              {slide.image && (
-                <img
-                  src={slide.image}
-                  alt={altText}
-                  onError={(e) => {
-                    e.currentTarget.style.display = 'none';
-                  }}
-                  className="w-full h-full object-cover"
-                />
-              )}
+              <img
+                src={slide.image}
+                alt={slide.label}
+                onError={(e) => {
+                  e.currentTarget.style.display = 'none';
+                }}
+                className="w-full h-full object-cover"
+              />
             </div>
           );
         })}
@@ -117,7 +115,7 @@ export const Hero: React.FC<HeroProps> = ({ onFindOutMore, onBookTrip }) => {
             <>
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
                 <span className="text-xs font-medium text-white/70">
-                  Hover or select an upcoming trip to preview
+                  Upcoming departures — select a trip to reserve
                 </span>
                 {activeTrip && (
                   <button
@@ -142,14 +140,14 @@ export const Hero: React.FC<HeroProps> = ({ onFindOutMore, onBookTrip }) => {
                 onMouseLeave={() => setIsPaused(false)}
               >
                 {heroTrips.map((trip, idx) => {
-                  const isSelected = idx === safeIndex;
+                  const isSelected = idx === safeTripIndex;
                   return (
                     <button
                       key={trip.id}
                       type="button"
-                      onMouseEnter={() => setActiveIndex(idx)}
+                      onMouseEnter={() => setSelectedTripIndex(idx)}
                       onClick={() => {
-                        setActiveIndex(idx);
+                        setSelectedTripIndex(idx);
                         onBookTrip?.(trip.title, trip.formattedPrice || 'PKR 89,000');
                       }}
                       className={`text-left p-3.5 rounded-2xl border transition-all duration-300 backdrop-blur-md ${
