@@ -30,6 +30,14 @@ interface ReservationModalProps {
 const MAX_BINARY_BYTES = 2.5 * 1024 * 1024;
 const MAX_TOTAL_BASE64_CHARS = 3.6 * 1024 * 1024;
 
+function isReceiptImageFile(file: File): boolean {
+  const mime = (file.type || '').toLowerCase();
+  if (mime === 'image/jpeg' || mime === 'image/jpg' || mime === 'image/png' || mime === 'image/webp') {
+    return true;
+  }
+  return !mime && /\.(jpe?g|png|webp)$/i.test(file.name);
+}
+
 async function readFileAsUploadPayload(file: File): Promise<FileUploadPayload> {
   const mime = (file.type || '').toLowerCase();
   if (mime === 'image/jpeg' || mime === 'image/jpg' || mime === 'image/png' || mime === 'image/webp') {
@@ -173,6 +181,10 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
   const handleInitialReceiptSelect = async (file?: File) => {
     if (!file) return;
     setValidationError('');
+    if (!isReceiptImageFile(file)) {
+      setValidationError('Payment receipt must be an image file (JPG, PNG, or WEBP).');
+      return;
+    }
     try {
       const payload = await readFileAsUploadPayload(file);
       setInitialReceiptFile(payload);
@@ -309,6 +321,11 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
     const file = e.target.files?.[0];
     if (!file || !confirmedBooking) return;
     setReceiptError('');
+    if (!isReceiptImageFile(file)) {
+      setReceiptError('Payment receipt must be an image file (JPG, PNG, or WEBP).');
+      e.target.value = '';
+      return;
+    }
     setReceiptUploading(true);
     try {
       const payload = await readFileAsUploadPayload(file);
@@ -404,12 +421,15 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
                       <span className="sr-only">Choose receipt file</span>
                       <input
                         type="file"
-                        accept="image/jpeg,image/png,image/webp,application/pdf"
+                        accept="image/jpeg,image/png,image/webp"
                         disabled={receiptUploading}
                         onChange={handleReceiptFileChange}
                         className="block w-full text-[11px] text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-emerald-700 file:text-white hover:file:bg-emerald-800 cursor-pointer"
                       />
                     </label>
+                    <p className="text-[11px] text-emerald-800/80">
+                      Supported formats: JPG, PNG, WEBP (images only)
+                    </p>
                     {receiptUploading && <p className="text-emerald-700">Uploading receipt...</p>}
                     {receiptError && <p className="text-rose-600 font-medium">{receiptError}</p>}
                   </>
@@ -793,13 +813,13 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
                       ) : (
                         <input
                           type="file"
-                          accept="image/jpeg,image/png,image/webp,application/pdf"
+                          accept="image/jpeg,image/png,image/webp"
                           onChange={(e) => void handleInitialReceiptSelect(e.target.files?.[0])}
                           className="block w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-emerald-700 file:text-white hover:file:bg-emerald-800 cursor-pointer"
                         />
                       )}
                       <p className="text-[11px] text-slate-500">
-                        Uploading a receipt does not automatically confirm your booking. Our team verifies payments manually.
+                        Supported formats: JPG, PNG, WEBP (images only). Uploading a receipt does not automatically confirm your booking; our team verifies payments manually.
                       </p>
                     </div>
                   )}

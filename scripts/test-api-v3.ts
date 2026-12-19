@@ -81,7 +81,18 @@ async function run(): Promise<void> {
       })
     });
     assert.equal(badMimeRes.status, 400);
-    console.log('✓ Rejected invalid receipt MIME type (400)');
+
+    const pdfReceiptRes = await fetch(`${baseUrl}/bookings/${bookingReference}/payment-proof`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fileName: 'receipt.pdf',
+        mimeType: 'application/pdf',
+        fileBase64: Buffer.from('%PDF-1.4').toString('base64')
+      })
+    });
+    assert.equal(pdfReceiptRes.status, 400);
+    console.log('✓ Rejected invalid & PDF receipt MIME types (400)');
 
     // 5. Reject oversized receipt (> 5MB) (400)
     const bigBuffer = Buffer.alloc(5 * 1024 * 1024 + 100, 1);

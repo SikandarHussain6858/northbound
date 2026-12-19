@@ -4,7 +4,11 @@ import type { AppDatabase, DbExecutor } from '../db.js';
 import { syncBookingToSheets } from '../services/sheetsSync.js';
 import { sendBookingEmail } from '../services/emailService.js';
 import { getOrCreateBoardingPassPdf } from '../services/boardingPassService.js';
-import { buildRegistrationsWorkbookBuffer } from '../services/excelExportService.js';
+import {
+  buildRegistrationsWorkbookBuffer,
+  ExcelColumnSelectionError,
+  parseSelectedColumnsQuery
+} from '../services/excelExportService.js';
 import type {
   Booking,
   BookingFormSnapshot,
@@ -38,6 +42,13 @@ const ALLOWED_UPLOAD_MIMES: Record<string, string> = {
   'application/pdf': 'pdf'
 };
 
+const ALLOWED_RECEIPT_MIMES: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/jpg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp'
+};
+
 class HttpError extends Error {
   status: number;
   constructor(status: number, message: string) {
@@ -59,7 +70,8 @@ async function generateBookingReference(db: DbExecutor): Promise<string> {
 
 function parseFileUploadPayload(
   raw: unknown,
-  label: string
+  label: string,
+  imageOnly = false
 ): { fileName: string; mimeType: string; buffer: Buffer } | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
@@ -69,9 +81,15 @@ function parseFileUploadPayload(
 
   if (!fileBase64 && !mimeType) return null;
 
-  const ext = ALLOWED_UPLOAD_MIMES[mimeType];
+  const allowedMap = imageOnly ? ALLOWED_RECEIPT_MIMES : ALLOWED_UPLOAD_MIMES;
+  const ext = allowedMap[mimeType];
   if (!ext) {
-    throw new HttpError(400, `Invalid file type for "${label}". Allowed: JPG, PNG, WEBP, or PDF.`);
+    throw new HttpError(
+      400,
+      imageOnly
+        ? `Invalid file type for "${label}". Only image files (JPG, PNG, or WEBP) are supported.`
+        : `Invalid file type for "${label}". Allowed: JPG, PNG, WEBP, or PDF.`
+    );
   }
   if (!fileBase64) {
     throw new HttpError(400, `File content is missing for "${label}".`);
@@ -356,7 +374,7 @@ export function createPublicBookingsRouter(db: AppDatabase): Router {
 
         // Validate & store optional/required payment receipt
         let paymentReceiptUrl: string | null = null;
-        const parsedReceipt = parseFileUploadPayload(rawPaymentReceipt, 'Payment Receipt');
+        const parsedReceipt = parseFileUploadPayload(rawPaymentReceipt, 'Payment Receipt', true);
         if (parsedReceipt && !receiptUploadEnabled) {
           throw new HttpError(400, 'Payment receipt uploads are disabled for this trip.');
         }
@@ -567,9 +585,9 @@ export function createPublicBookingsRouter(db: AppDatabase): Router {
       const mimeType = typeof body.mimeType === 'string' ? body.mimeType.trim().toLowerCase() : '';
       const fileBase64 = typeof body.fileBase64 === 'string' ? body.fileBase64.trim() : '';
 
-      const ext = ALLOWED_UPLOAD_MIMES[mimeType];
+      const ext = ALLOWED_RECEIPT_MIMES[mimeType];
       if (!ext) {
-        res.status(400).json({ error: 'Invalid receipt file type. Allowed: JPG, PNG, WEBP, or PDF.' });
+        res.status(400).json({ error: 'Invalid receipt file type. Only image files (JPG, PNG, or WEBP) are supported.' });
         return;
       }
 
@@ -951,7 +969,13 @@ export function createAdminBookingsRouter(db: AppDatabase): Router {
 
       const selectedTrip = tripFilter && tripFilter !== 'All' ? tripsById.get(tripFilter) : undefined;
       const sheetTitle = selectedTrip ? selectedTrip.title : 'All Registrations';
-      const buffer = await buildRegistrationsWorkbookBuffer(bookings, tripsById, sheetTitle);
+      const selectedColumns = parseSelectedColumnsQuery(req.query as Record<string, unknown>);
+      const buffer = await buildRegistrationsWorkbookBuffer(
+        bookings,
+        tripsById,
+        sheetTitle,
+        selectedColumns
+      );
       const dateStamp = new Date().toISOString().split('T')[0];
       const safeScope =
         tripFilter && tripFilter !== 'All'
@@ -968,6 +992,10 @@ export function createAdminBookingsRouter(db: AppDatabase): Router {
       );
       res.send(buffer);
     } catch (err) {
+      if (err instanceof ExcelColumnSelectionError) {
+        res.status(400).json({ error: err.message });
+        return;
+      }
       next(err);
     }
   });

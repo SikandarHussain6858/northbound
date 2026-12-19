@@ -25,6 +25,7 @@ import {
 } from './TripFormModal';
 import { TripPreviewModal } from './TripPreviewModal';
 import { RowActionMenu, type RowActionItem } from './RowActionMenu';
+import { ExportExcelModal } from './ExportExcelModal';
 
 export const AdminTripsView: React.FC = () => {
   const [trips, setTrips] = useState<Trip[]>([]);
@@ -38,6 +39,8 @@ export const AdminTripsView: React.FC = () => {
   const [initialModalStep, setInitialModalStep] = useState<1 | 2 | 3 | 4 | 5>(1);
   const [restoredFromRefresh, setRestoredFromRefresh] = useState(false);
   const [previewTrip, setPreviewTrip] = useState<Trip | null>(null);
+  const [exportModalTrip, setExportModalTrip] = useState<Trip | null>(null);
+  const [isExportingExcel, setIsExportingExcel] = useState(false);
   const checkedResumeRef = useRef(false);
 
   // Deletion Confirmation Modal State
@@ -335,7 +338,7 @@ export const AdminTripsView: React.FC = () => {
                       label: 'Export Excel (.xlsx)',
                       icon: <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />,
                       dividerBefore: true,
-                      onClick: () => void api.downloadTripResponsesExcel(trip.id)
+                      onClick: () => setExportModalTrip(trip)
                     },
                     {
                       label: 'Export CSV',
@@ -501,6 +504,45 @@ export const AdminTripsView: React.FC = () => {
         isOpen={Boolean(previewTrip)}
         onClose={() => setPreviewTrip(null)}
         trip={previewTrip}
+      />
+
+      {/* Export Excel Column Picker Modal */}
+      <ExportExcelModal
+        isOpen={Boolean(exportModalTrip)}
+        onClose={() => setExportModalTrip(null)}
+        scopeLabel={
+          exportModalTrip
+            ? `${exportModalTrip.title} · ${exportModalTrip.bookedSeats} booked seat${
+                exportModalTrip.bookedSeats === 1 ? '' : 's'
+              }`
+            : ''
+        }
+        customColumns={(exportModalTrip?.customFields ?? []).map((f) => ({
+          id: `custom:id:${f.id}`,
+          label: f.label
+        }))}
+        isExporting={isExportingExcel}
+        onConfirmExport={async (selectedColumns) => {
+          if (!exportModalTrip) return;
+          setIsExportingExcel(true);
+          try {
+            await api.downloadTripResponsesExcel(exportModalTrip.id, {
+              columns: selectedColumns
+            });
+            setActionNotice(
+              `Exported "${exportModalTrip.title}" Excel (${selectedColumns.length} column${
+                selectedColumns.length === 1 ? '' : 's'
+              }).`
+            );
+            setExportModalTrip(null);
+          } catch (err) {
+            setActionNotice(
+              err instanceof Error ? err.message : 'Failed to export trip responses Excel.'
+            );
+          } finally {
+            setIsExportingExcel(false);
+          }
+        }}
       />
 
       {/* Delete Confirmation Dialog */}

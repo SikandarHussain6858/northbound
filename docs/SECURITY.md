@@ -57,9 +57,9 @@
 
 ---
 
-## 8. File Uploads *(Planned — V3 IBFT Payment Receipts)*
-- **Allowed file types:** `image/jpeg`, `image/png`, `image/webp`, `application/pdf` (validate MIME type + file signature/extension).
-- **Maximum size:** `5 MB` per receipt.
+## 8. File Uploads *(Live — V3 IBFT Payment Receipts)*
+- **Allowed file types:** `image/jpeg`, `image/png`, `image/webp` for payment receipts (images only; `application/pdf` is accepted for custom form `file_upload` fields and admin trip policy PDFs).
+- **Maximum size:** `3 MB` per upload.
 - **Filename rules:** Generate random UUID filenames on the server; never trust user-supplied filenames or paths.
 - **Storage:** `server/uploads/receipts/` (gitignored) or cloud object storage (R2/S3).
 

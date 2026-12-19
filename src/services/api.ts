@@ -633,12 +633,18 @@ export const api = {
     tripId?: string;
     status?: string;
     search?: string;
+    columns?: string[];
   }): Promise<void> {
     const token = getStoredToken();
     const params = new URLSearchParams();
     if (filters?.status && filters.status !== 'All') params.set('status', filters.status);
     if (filters?.tripId && filters.tripId !== 'All') params.set('tripId', filters.tripId);
     if (filters?.search?.trim()) params.set('search', filters.search.trim());
+    if (filters?.columns && filters.columns.length > 0) {
+      for (const colId of filters.columns) {
+        params.append('col', colId);
+      }
+    }
     const qs = params.toString();
     const response = await fetch(`/api/admin/bookings/export.xlsx${qs ? `?${qs}` : ''}`, {
       headers: token ? { Authorization: `Bearer ${token}` } : {}
@@ -671,9 +677,23 @@ export const api = {
     URL.revokeObjectURL(url);
   },
 
-  async downloadTripResponsesExcel(tripId: string, status?: string): Promise<void> {
+  async downloadTripResponsesExcel(
+    tripId: string,
+    options?: string | { status?: string; columns?: string[] }
+  ): Promise<void> {
     const token = getStoredToken();
-    const qs = status ? `?status=${encodeURIComponent(status)}` : '';
+    const status = typeof options === 'string' ? options : options?.status;
+    const columns = typeof options === 'object' && options !== null ? options.columns : undefined;
+    const params = new URLSearchParams();
+    if (status && status !== 'All') {
+      params.set('status', status);
+    }
+    if (columns && columns.length > 0) {
+      for (const colId of columns) {
+        params.append('col', colId);
+      }
+    }
+    const qs = params.toString() ? `?${params.toString()}` : '';
     const response = await fetch(
       `/api/admin/trips/${encodeURIComponent(tripId)}/responses.xlsx${qs}`,
       {

@@ -18,8 +18,7 @@ import {
   List,
   Ticket,
   Edit2,
-  Trash2,
-  Receipt
+  Trash2
 } from 'lucide-react';
 import { api, BookingCounts, notifyTripsRefresh } from '../../services/api';
 import { Booking, BookingStatus } from '../../types/booking';
@@ -27,6 +26,8 @@ import type { Trip } from '../../types/trip';
 import { BookingDetailModal } from './BookingDetailModal';
 import { EditRegistrationModal } from './EditRegistrationModal';
 import { RowActionMenu, type RowActionItem } from './RowActionMenu';
+import { ReceiptThumbnail } from './ReceiptThumbnail';
+import { ExportExcelModal } from './ExportExcelModal';
 import { ADMIN_BOOKINGS_UPDATED_EVENT } from './AdminLayout';
 
 function formatCellAnswer(ans?: NonNullable<Booking['customAnswers']>[number]): string {
@@ -51,6 +52,7 @@ export const AdminBookingsView: React.FC = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isExportingExcel, setIsExportingExcel] = useState(false);
+  const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
 
@@ -151,6 +153,20 @@ export const AdminBookingsView: React.FC = () => {
           cols.push({ key, label: f.label });
         }
       }
+    } else if (trips.length > 0) {
+      const tripMap = new Map(trips.map((t) => [t.id, t]));
+      for (const b of filteredBookings) {
+        const t = tripMap.get(b.tripId);
+        if (t?.customFields) {
+          for (const f of t.customFields) {
+            const key = `label:${f.label.trim().toLowerCase()}`;
+            if (!seen.has(key)) {
+              seen.add(key);
+              cols.push({ key, label: f.label });
+            }
+          }
+        }
+      }
     }
 
     for (const b of filteredBookings) {
@@ -166,7 +182,7 @@ export const AdminBookingsView: React.FC = () => {
     }
 
     return cols;
-  }, [selectedTripObj, filteredBookings]);
+  }, [selectedTripObj, trips, filteredBookings]);
 
   const handleOpenDetails = (booking: Booking) => {
     setSelectedBooking(booking);
@@ -239,16 +255,22 @@ export const AdminBookingsView: React.FC = () => {
     }
   };
 
-  const handleExportExcel = async () => {
+  const handleExportExcel = async (selectedColumns: string[]) => {
     setIsExportingExcel(true);
     setErrorMessage(null);
     try {
       await api.downloadRegistrationsExcel({
         tripId: tripFilter,
         status: statusFilter,
-        search: searchTerm
+        search: searchTerm,
+        columns: selectedColumns
       });
-      showNotice('Excel (.xlsx) workbook downloaded.');
+      setIsExportModalOpen(false);
+      showNotice(
+        `Excel (.xlsx) workbook downloaded (${selectedColumns.length} column${
+          selectedColumns.length === 1 ? '' : 's'
+        }).`
+      );
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Failed to export Excel workbook.');
     } finally {
@@ -504,7 +526,7 @@ export const AdminBookingsView: React.FC = () => {
 
             <button
               type="button"
-              onClick={() => void handleExportExcel()}
+              onClick={() => setIsExportModalOpen(true)}
               disabled={isExportingExcel || filteredBookings.length === 0}
               className="inline-flex items-center space-x-1.5 px-3.5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold disabled:opacity-50 transition-colors"
             >
@@ -673,12 +695,17 @@ export const AdminBookingsView: React.FC = () => {
                       <td className="px-3.5 py-3 border-r border-slate-100 whitespace-nowrap font-mono text-slate-600">
                         {b.paymentReference || '—'}
                       </td>
-                      <td className="px-3.5 py-3 border-r border-slate-100 whitespace-nowrap">
+                      <td
+                        className="px-3.5 py-2 border-r border-slate-100 whitespace-nowrap"
+                        onClick={b.paymentReceiptUrl ? (e) => e.stopPropagation() : undefined}
+                      >
                         {b.paymentReceiptUrl ? (
-                          <span className="inline-flex items-center space-x-1 text-indigo-700 font-semibold">
-                            <Receipt className="w-3.5 h-3.5" />
-                            <span>View</span>
-                          </span>
+                          <ReceiptThumbnail
+                            receiptUrl={b.paymentReceiptUrl}
+                            bookingReference={b.bookingReference}
+                            customerName={b.customerName}
+                            paymentReference={b.paymentReference}
+                          />
                         ) : (
                           <span className="text-slate-400">None</span>
                         )}
@@ -781,22 +808,36 @@ export const AdminBookingsView: React.FC = () => {
                         </div>
                       </td>
                       <td className="px-5 py-4">
-                        <div className="font-bold text-slate-900">
-                          {b.formattedAmount || `PKR ${b.totalBookingAmount.toLocaleString()}`}
-                        </div>
-                        <div className="mt-1">
-                          {hasReceiptWaiting ? (
-                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200">
-                              Receipt Uploaded
-                            </span>
-                          ) : b.payment.status === 'Paid' ? (
-                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700">
-                              Verified
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600">
-                              Pending
-                            </span>
+                        <div className="flex items-center gap-3">
+                          <div className="min-w-0">
+                            <div className="font-bold text-slate-900">
+                              {b.formattedAmount || `PKR ${b.totalBookingAmount.toLocaleString()}`}
+                            </div>
+                            <div className="mt-1">
+                              {hasReceiptWaiting ? (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                  Receipt Uploaded
+                                </span>
+                              ) : b.payment.status === 'Paid' ? (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700">
+                                  Verified
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600">
+                                  Pending
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          {b.paymentReceiptUrl && (
+                            <div onClick={(e) => e.stopPropagation()} className="shrink-0">
+                              <ReceiptThumbnail
+                                receiptUrl={b.paymentReceiptUrl}
+                                bookingReference={b.bookingReference}
+                                customerName={b.customerName}
+                                paymentReference={b.paymentReference}
+                              />
+                            </div>
                           )}
                         </div>
                       </td>
@@ -846,6 +887,23 @@ export const AdminBookingsView: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Export Excel Column Picker Modal */}
+      <ExportExcelModal
+        isOpen={isExportModalOpen}
+        onClose={() => setIsExportModalOpen(false)}
+        scopeLabel={`${
+          selectedTripObj ? selectedTripObj.title : 'All Trips'
+        } · ${filteredBookings.length} registration${filteredBookings.length === 1 ? '' : 's'}${
+          statusFilter !== 'All' ? ` (${statusFilter})` : ''
+        }`}
+        customColumns={customColumns.map((c) => ({
+          id: `custom:${c.key}`,
+          label: c.label
+        }))}
+        isExporting={isExportingExcel}
+        onConfirmExport={handleExportExcel}
+      />
 
       {/* Booking Detail Modal */}
       <BookingDetailModal

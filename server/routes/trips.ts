@@ -11,7 +11,11 @@ import {
   type TripRow
 } from '../mappers.js';
 import { createRequireAdminAuth } from '../middleware/auth.js';
-import { buildRegistrationsWorkbookBuffer } from '../services/excelExportService.js';
+import {
+  buildRegistrationsWorkbookBuffer,
+  ExcelColumnSelectionError,
+  parseSelectedColumnsQuery
+} from '../services/excelExportService.js';
 import type { Trip, TripCustomField, TripPolicy, TripStatus } from '../../src/types/trip.js';
 import type { BookingUploadedFile, CustomAnswer } from '../../src/types/booking.js';
 import { mapBookingRow, type BookingRow } from '../mappers.js';
@@ -877,7 +881,13 @@ export function createAdminTripsRouter(db: AppDatabase): Router {
 
       const bookings = await Promise.all(rows.map((r) => mapBookingRow(db, r)));
       const tripsById = new Map<string, Trip>([[trip.id, trip]]);
-      const buffer = await buildRegistrationsWorkbookBuffer(bookings, tripsById, trip.title);
+      const selectedColumns = parseSelectedColumnsQuery(req.query as Record<string, unknown>);
+      const buffer = await buildRegistrationsWorkbookBuffer(
+        bookings,
+        tripsById,
+        trip.title,
+        selectedColumns
+      );
 
       res.setHeader(
         'Content-Type',
@@ -889,6 +899,10 @@ export function createAdminTripsRouter(db: AppDatabase): Router {
       );
       res.send(buffer);
     } catch (err) {
+      if (err instanceof ExcelColumnSelectionError) {
+        res.status(400).json({ error: err.message });
+        return;
+      }
       next(err);
     }
   });

@@ -81,14 +81,14 @@
 - `PATCH /api/admin/trips/:id/status` — Quick Publish / Unpublish / Archive / Mark Completed toggle (rejects publishing incomplete drafts with `400`).
 - `PATCH /api/admin/trips/:id/registration` — Toggle `registrationOpen` (Google-Form-style accepting responses switch).
 - `DELETE /api/admin/trips/:id` — Delete trip (blocked with `409` if active bookings exist unless `?force=true` is passed).
-- `GET /api/admin/trips/:id/responses.xlsx` — Export single-trip registrations and all custom form answers as a styled Excel (`.xlsx`) workbook.
+- `GET /api/admin/trips/:id/responses.xlsx` — Export single-trip registrations and custom form answers as a styled Excel (`.xlsx`) workbook; supports optional repeatable `?col=<columnId>` (or `?columns=...`) query parameters to export only selected columns (returns `400` if no valid column matches).
 - `GET /api/admin/trips/:id/manifest.csv` — UTF-8 BOM Passenger Manifest CSV export (`?status=All|Pending|Confirmed|Rejected`).
-- `GET /api/admin/bookings/export.xlsx` — Export filtered registrations across one or all trips as a styled Excel (`.xlsx`) workbook.
+- `GET /api/admin/bookings/export.xlsx` — Export filtered registrations across one or all trips as a styled Excel (`.xlsx`) workbook; supports optional repeatable `?col=<columnId>` (or `?columns=...`) query parameters to export only selected columns (returns `400` if no valid column matches).
 - `PATCH /api/admin/bookings/:id` — Edit registration details and custom form answers.
 - `DELETE /api/admin/bookings/:id` — Permanently delete a registration row and clean up its uploaded media files.
 
 ### Phase 3 (V3) — Payment Verification, Automated Emails & WhatsApp Handoff `[LIVE - V3]`
-- `POST /api/bookings/:bookingReference/payment-proof` — Public endpoint for customer to upload IBFT receipt image/PDF (`<= 5MB`, base64 JSON) and/or transaction reference ID.
+- `POST /api/bookings/:bookingReference/payment-proof` — Public endpoint for customer to upload IBFT receipt image (`JPG`, `PNG`, `WEBP`, `<= 3 MB`, base64 JSON) and/or transaction reference ID.
 - `GET /api/admin/uploads/receipts/:filename` — Admin-protected receipt preview.
 - `POST /api/admin/bookings/:id/verify-payment` — 1-click **Verify Payment & Confirm** → sets `Paid` + `Confirmed`, records `payment_transactions` row if unpaid, appends audit log, triggers Confirmation Email with `whatsappGroupLink`.
 - `POST /api/admin/bookings/:id/resend-email` — Manually resend Pending or Confirmed email.

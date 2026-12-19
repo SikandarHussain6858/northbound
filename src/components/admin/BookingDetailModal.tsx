@@ -20,12 +20,14 @@ import {
   Ticket,
   Receipt,
   Edit2,
-  Trash2
+  Trash2,
+  ZoomIn
 } from 'lucide-react';
 import { Booking } from '../../types/booking';
 import { Trip } from '../../types/trip';
 import { api, notifyTripsRefresh } from '../../services/api';
 import { ADMIN_BOOKINGS_UPDATED_EVENT } from './AdminLayout';
+import { ReceiptLightboxModal } from './ReceiptThumbnail';
 
 interface BookingDetailModalProps {
   booking: Booking | null;
@@ -56,6 +58,7 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
 
   const [receiptPreview, setReceiptPreview] = useState<{ blobUrl: string; mimeType: string } | null>(null);
   const [receiptLoading, setReceiptLoading] = useState(false);
+  const [receiptLightboxOpen, setReceiptLightboxOpen] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -397,11 +400,32 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
                 {receiptLoading ? (
                   <p className="text-xs text-slate-400">Loading receipt preview...</p>
                 ) : receiptPreview && receiptPreview.mimeType.startsWith('image/') ? (
-                  <img
-                    src={receiptPreview.blobUrl}
-                    alt="Payment Receipt"
-                    className="max-h-72 rounded-xl border border-slate-200 object-contain bg-slate-50"
-                  />
+                  <div className="space-y-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setReceiptLightboxOpen(true)}
+                      className="relative group/detail-receipt inline-block rounded-xl overflow-hidden border border-slate-200 bg-slate-50 cursor-zoom-in hover:ring-2 hover:ring-indigo-500/40 transition-all"
+                      title="Click to enlarge receipt"
+                    >
+                      <img
+                        src={receiptPreview.blobUrl}
+                        alt="Payment Receipt"
+                        className="max-h-72 object-contain"
+                      />
+                      <span className="absolute bottom-2 right-2 inline-flex items-center space-x-1 px-2.5 py-1 rounded-lg bg-black/70 text-white text-[11px] font-semibold opacity-90 group-hover/detail-receipt:opacity-100">
+                        <ZoomIn className="w-3 h-3" />
+                        <span>Click to enlarge</span>
+                      </span>
+                    </button>
+                    <ReceiptLightboxModal
+                      isOpen={receiptLightboxOpen}
+                      onClose={() => setReceiptLightboxOpen(false)}
+                      blobUrl={receiptPreview.blobUrl}
+                      bookingReference={booking.bookingReference}
+                      customerName={booking.customerName}
+                      paymentReference={booking.paymentReference}
+                    />
+                  </div>
                 ) : receiptPreview ? (
                   <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-700 flex items-center space-x-2">
                     <FileText className="w-4 h-4 text-slate-600" />

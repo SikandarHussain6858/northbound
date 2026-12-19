@@ -1,6 +1,56 @@
 import ExcelJS from 'exceljs';
-import type { Booking } from '../../src/types/booking.js';
+import {
+  EXCEL_CORE_COLUMNS,
+  type Booking,
+  type ExcelCoreColumnId
+} from '../../src/types/booking.js';
 import type { Trip } from '../../src/types/trip.js';
+
+export class ExcelColumnSelectionError extends Error {}
+
+export function parseSelectedColumnsQuery(
+  query: Record<string, unknown>
+): string[] | undefined {
+  if (typeof query.col === 'string') {
+    const trimmed = query.col.trim();
+    return trimmed ? [trimmed] : [];
+  }
+  if (Array.isArray(query.col)) {
+    return query.col
+      .filter((c): c is string => typeof c === 'string')
+      .map((c) => c.trim())
+      .filter(Boolean);
+  }
+  if (typeof query.columns === 'string') {
+    return query.columns
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+  return undefined;
+}
+
+interface CustomColumnMeta {
+  key: string;
+  label: string;
+  normLabel: string;
+  fieldIds: Set<string>;
+}
+
+interface RowContext {
+  booking: Booking;
+  answerByKey: Map<string, string>;
+  policySummary: string;
+  notesSummary: string;
+}
+
+interface WorkbookColumnDef {
+  id: string;
+  header: string;
+  isText?: boolean;
+  meta?: CustomColumnMeta;
+  getValue: (ctx: RowContext) => string | number;
+}
 
 function formatSubmissionDate(iso: string): string {
   if (!iso) return '';
@@ -21,11 +71,13 @@ function formatCustomAnswerValue(ans: NonNullable<Booking['customAnswers']>[numb
 /**
  * Builds a styled .xlsx Excel workbook containing core registration fields
  * followed by one dynamic column per custom registration form question.
+ * When `selectedColumns` is provided, only those columns are included.
  */
 export async function buildRegistrationsWorkbookBuffer(
   bookings: Booking[],
   tripsById: Map<string, Trip>,
-  sheetTitle = 'Registrations'
+  sheetTitle = 'Registrations',
+  selectedColumns?: string[]
 ): Promise<Buffer> {
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'Northbound by HBR';
@@ -41,17 +93,29 @@ export async function buildRegistrationsWorkbookBuffer(
   });
 
   // Discover custom columns: preserve trip customFields order first, then any historical answers
-  const customColumns: Array<{ key: string; label: string }> = [];
-  const seenKeys = new Set<string>();
+  const customColumns: CustomColumnMeta[] = [];
+  const customByKey = new Map<string, CustomColumnMeta>();
   const singleTrip = tripsById.size === 1 ? Array.from(tripsById.values())[0] : null;
+
+  const ensureCustomCol = (key: string, label: string, fieldId?: string) => {
+    const existing = customByKey.get(key);
+    if (existing) {
+      if (fieldId) existing.fieldIds.add(fieldId);
+      return;
+    }
+    const meta: CustomColumnMeta = {
+      key,
+      label,
+      normLabel: label.trim().toLowerCase(),
+      fieldIds: new Set(fieldId ? [fieldId] : [])
+    };
+    customByKey.set(key, meta);
+    customColumns.push(meta);
+  };
 
   if (singleTrip?.customFields) {
     for (const field of singleTrip.customFields) {
-      const key = `id:${field.id}`;
-      if (!seenKeys.has(key)) {
-        seenKeys.add(key);
-        customColumns.push({ key, label: field.label });
-      }
+      ensureCustomCol(`id:${field.id}`, field.label, field.id);
     }
   } else {
     for (const b of bookings) {
@@ -59,10 +123,7 @@ export async function buildRegistrationsWorkbookBuffer(
       if (trip?.customFields) {
         for (const field of trip.customFields) {
           const norm = `label:${field.label.trim().toLowerCase()}`;
-          if (!seenKeys.has(norm)) {
-            seenKeys.add(norm);
-            customColumns.push({ key: norm, label: field.label });
-          }
+          ensureCustomCol(norm, field.label, field.id);
         }
       }
     }
@@ -70,36 +131,90 @@ export async function buildRegistrationsWorkbookBuffer(
 
   for (const b of bookings) {
     for (const ans of b.customAnswers ?? []) {
+      const label = ans.label || ans.fieldId;
       const key = singleTrip
         ? `id:${ans.fieldId}`
-        : `label:${(ans.label || ans.fieldId).trim().toLowerCase()}`;
-      if (!seenKeys.has(key)) {
-        seenKeys.add(key);
-        customColumns.push({ key, label: ans.label || ans.fieldId });
-      }
+        : `label:${label.trim().toLowerCase()}`;
+      ensureCustomCol(key, label, ans.fieldId);
     }
   }
 
-  const fixedHeaders = [
-    'Booking Ref',
-    'Status',
-    'Submitted At',
-    'Trip',
-    'Customer Name',
-    'Phone / WhatsApp',
-    'Email',
-    'Participants',
-    'Total Amount (PKR)',
-    'Payment Status',
-    'Payment Ref',
-    'Receipt Uploaded',
-    'Special Requests',
-    'Policies Accepted',
-    'Internal Notes',
-    'Form Version'
-  ];
+  const coreValueGetters: Record<ExcelCoreColumnId, (ctx: RowContext) => string | number> = {
+    booking_ref: ({ booking: b }) => String(b.bookingReference),
+    status: ({ booking: b }) => String(b.bookingStatus),
+    submitted_at: ({ booking: b }) => formatSubmissionDate(b.bookingDate),
+    trip: ({ booking: b }) => String(b.tripTitle),
+    customer_name: ({ booking: b }) => String(b.customerName),
+    phone: ({ booking: b }) => String(b.phoneNumber),
+    email: ({ booking: b }) => String(b.email),
+    participants: ({ booking: b }) => Number(b.numberOfParticipants || 1),
+    total_amount: ({ booking: b }) => Number(b.totalBookingAmount || 0),
+    payment_status: ({ booking: b }) =>
+      b.payment?.status === 'Paid' ? 'Verified' : 'Pending Verification',
+    payment_ref: ({ booking: b }) => (b.paymentReference ? String(b.paymentReference) : ''),
+    receipt_uploaded: ({ booking: b }) => (b.paymentReceiptUrl ? 'Yes' : 'No'),
+    special_requests: ({ booking: b }) => (b.specialRequests ? String(b.specialRequests) : ''),
+    policies_accepted: ({ policySummary }) => policySummary,
+    internal_notes: ({ notesSummary }) => notesSummary,
+    form_version: ({ booking: b }) => `v${b.formVersionNumber ?? 1}`
+  };
 
-  const allHeaders = [...fixedHeaders, ...customColumns.map((c) => c.label)];
+  const coreDefs: WorkbookColumnDef[] = EXCEL_CORE_COLUMNS.map((col) => ({
+    id: col.id,
+    header: col.label,
+    isText: col.isText,
+    getValue: coreValueGetters[col.id]
+  }));
+
+  const coreById = new Map<string, WorkbookColumnDef>(coreDefs.map((c) => [c.id, c]));
+
+  const customDefs: WorkbookColumnDef[] = customColumns.map((meta) => ({
+    id: `custom:${meta.key}`,
+    header: meta.label,
+    meta,
+    getValue: ({ answerByKey }) => answerByKey.get(meta.key) ?? ''
+  }));
+
+  let activeColumns: WorkbookColumnDef[];
+  if (selectedColumns === undefined) {
+    activeColumns = [...coreDefs, ...customDefs];
+  } else {
+    activeColumns = [];
+    const addedIds = new Set<string>();
+    const addCol = (col: WorkbookColumnDef | undefined) => {
+      if (col && !addedIds.has(col.id)) {
+        addedIds.add(col.id);
+        activeColumns.push(col);
+      }
+    };
+
+    for (const token of selectedColumns) {
+      const coreMatch = coreById.get(token);
+      if (coreMatch) {
+        addCol(coreMatch);
+        continue;
+      }
+      if (token.startsWith('custom:id:')) {
+        const fid = token.slice('custom:id:'.length);
+        const match = customDefs.find(
+          (c) => c.meta?.key === `id:${fid}` || c.meta?.fieldIds.has(fid)
+        );
+        addCol(match);
+        continue;
+      }
+      if (token.startsWith('custom:label:')) {
+        const lbl = token.slice('custom:label:'.length).trim().toLowerCase();
+        const match = customDefs.find((c) => c.meta?.normLabel === lbl);
+        addCol(match);
+      }
+    }
+
+    if (activeColumns.length === 0) {
+      throw new ExcelColumnSelectionError('Please select at least one valid column to export.');
+    }
+  }
+
+  const allHeaders = activeColumns.map((c) => c.header);
   const headerRow = sheet.addRow(allHeaders);
   headerRow.height = 26;
   headerRow.eachCell((cell) => {
@@ -117,9 +232,6 @@ export async function buildRegistrationsWorkbookBuffer(
 
   // Track max width per column for clean auto-sizing
   const colWidths = allHeaders.map((h) => Math.max(12, Math.min(42, h.length + 4)));
-
-  // Text-formatted column indices (1-based): Booking Ref (1), Phone (6), Payment Ref (11)
-  const textColIndices = new Set<number>([1, 6, 11]);
 
   for (const b of bookings) {
     const answerByKey = new Map<string, string>();
@@ -140,29 +252,18 @@ export async function buildRegistrationsWorkbookBuffer(
       .map((n) => `${n.author}: ${n.content}`)
       .join(' | ');
 
-    const rowValues: Array<string | number> = [
-      String(b.bookingReference),
-      String(b.bookingStatus),
-      formatSubmissionDate(b.bookingDate),
-      String(b.tripTitle),
-      String(b.customerName),
-      String(b.phoneNumber),
-      String(b.email),
-      Number(b.numberOfParticipants || 1),
-      Number(b.totalBookingAmount || 0),
-      b.payment?.status === 'Paid' ? 'Verified' : 'Pending Verification',
-      b.paymentReference ? String(b.paymentReference) : '',
-      b.paymentReceiptUrl ? 'Yes' : 'No',
-      b.specialRequests ? String(b.specialRequests) : '',
+    const ctx: RowContext = {
+      booking: b,
+      answerByKey,
       policySummary,
-      notesSummary,
-      `v${b.formVersionNumber ?? 1}`,
-      ...customColumns.map((c) => answerByKey.get(c.key) ?? '')
-    ];
+      notesSummary
+    };
+
+    const rowValues: Array<string | number> = activeColumns.map((col) => col.getValue(ctx));
 
     const row = sheet.addRow(rowValues);
     row.eachCell((cell, colNumber) => {
-      if (textColIndices.has(colNumber)) {
+      if (activeColumns[colNumber - 1]?.isText) {
         cell.numFmt = '@';
       }
       cell.alignment = { vertical: 'top', horizontal: 'left', wrapText: true };

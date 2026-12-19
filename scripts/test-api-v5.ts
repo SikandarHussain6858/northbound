@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
+import ExcelJS from 'exceljs';
 import { createApp } from '../server/index.js';
 
 async function run(): Promise<void> {
@@ -131,6 +132,58 @@ async function run(): Promise<void> {
     const tripXlsxBuf = Buffer.from(await tripXlsxRes.arrayBuffer());
     assert.equal(tripXlsxBuf[0], 0x50);
     assert.equal(tripXlsxBuf[1], 0x4b);
+
+    // Selective column Excel exports
+    const selBookingsRes = await fetch(
+      `${baseUrl}/admin/bookings/export.xlsx?tripId=skardu-winter&col=customer_name&col=phone`,
+      { headers: { Authorization: `Bearer ${token}` } }
+    );
+    assert.equal(selBookingsRes.status, 200);
+    const selBookingsWb = new ExcelJS.Workbook();
+    await selBookingsWb.xlsx.load(Buffer.from(await selBookingsRes.arrayBuffer()) as any);
+    const selSheet = selBookingsWb.worksheets[0];
+    assert.ok(selSheet);
+    assert.deepEqual(
+      [selSheet.getRow(1).getCell(1).value, selSheet.getRow(1).getCell(2).value],
+      ['Customer Name', 'Phone / WhatsApp']
+    );
+    assert.equal(selSheet.getRow(1).cellCount, 2);
+    assert.equal(selSheet.getRow(2).getCell(1).value, 'Hamza Tariq Updated');
+    assert.equal(selSheet.getRow(2).getCell(2).numFmt, '@');
+
+    const selRefAmountRes = await fetch(
+      `${baseUrl}/admin/bookings/export.xlsx?col=booking_ref&col=total_amount`,
+      { headers: { Authorization: `Bearer ${token}` } }
+    );
+    assert.equal(selRefAmountRes.status, 200);
+    const selRefAmountWb = new ExcelJS.Workbook();
+    await selRefAmountWb.xlsx.load(Buffer.from(await selRefAmountRes.arrayBuffer()) as any);
+    const refAmountSheet = selRefAmountWb.worksheets[0];
+    assert.deepEqual(
+      [refAmountSheet.getRow(1).getCell(1).value, refAmountSheet.getRow(1).getCell(2).value],
+      ['Booking Ref', 'Total Amount (PKR)']
+    );
+    assert.equal(refAmountSheet.getRow(1).cellCount, 2);
+
+    const selTripRes = await fetch(
+      `${baseUrl}/admin/trips/skardu-winter/responses.xlsx?col=customer_name&col=status`,
+      { headers: { Authorization: `Bearer ${token}` } }
+    );
+    assert.equal(selTripRes.status, 200);
+    const selTripWb = new ExcelJS.Workbook();
+    await selTripWb.xlsx.load(Buffer.from(await selTripRes.arrayBuffer()) as any);
+    const tripSelSheet = selTripWb.worksheets[0];
+    assert.deepEqual(
+      [tripSelSheet.getRow(1).getCell(1).value, tripSelSheet.getRow(1).getCell(2).value],
+      ['Customer Name', 'Status']
+    );
+    assert.equal(tripSelSheet.getRow(1).cellCount, 2);
+
+    const invalidColsRes = await fetch(
+      `${baseUrl}/admin/bookings/export.xlsx?col=nonexistent_column_xyz`,
+      { headers: { Authorization: `Bearer ${token}` } }
+    );
+    assert.equal(invalidColsRes.status, 400);
 
     const csvRes = await fetch(`${baseUrl}/admin/trips/skardu-winter/manifest.csv?status=All`, {
       headers: { Authorization: `Bearer ${token}` }

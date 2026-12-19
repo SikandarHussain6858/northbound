@@ -117,3 +117,45 @@ export interface Booking {
   paymentVerifiedBy?: string;
   auditTrail: BookingAuditLog[];
 }
+
+export type ExcelCoreColumnId =
+  | 'booking_ref'
+  | 'status'
+  | 'submitted_at'
+  | 'trip'
+  | 'customer_name'
+  | 'phone'
+  | 'email'
+  | 'participants'
+  | 'total_amount'
+  | 'payment_status'
+  | 'payment_ref'
+  | 'receipt_uploaded'
+  | 'special_requests'
+  | 'policies_accepted'
+  | 'internal_notes'
+  | 'form_version';
+
+export const EXCEL_CORE_COLUMNS: ReadonlyArray<{
+  id: ExcelCoreColumnId;
+  label: string;
+  essential: boolean;
+  isText?: boolean;
+}> = [
+  { id: 'booking_ref', label: 'Booking Ref', essential: true, isText: true },
+  { id: 'status', label: 'Status', essential: true },
+  { id: 'submitted_at', label: 'Submitted At', essential: false },
+  { id: 'trip', label: 'Trip', essential: false },
+  { id: 'customer_name', label: 'Customer Name', essential: true },
+  { id: 'phone', label: 'Phone / WhatsApp', essential: true, isText: true },
+  { id: 'email', label: 'Email', essential: false },
+  { id: 'participants', label: 'Participants', essential: true },
+  { id: 'total_amount', label: 'Total Amount (PKR)', essential: false },
+  { id: 'payment_status', label: 'Payment Status', essential: false },
+  { id: 'payment_ref', label: 'Payment Ref', essential: false, isText: true },
+  { id: 'receipt_uploaded', label: 'Receipt Uploaded', essential: false },
+  { id: 'special_requests', label: 'Special Requests', essential: true },
+  { id: 'policies_accepted', label: 'Policies Accepted', essential: false },
+  { id: 'internal_notes', label: 'Internal Notes', essential: false },
+  { id: 'form_version', label: 'Form Version', essential: false }
+];
