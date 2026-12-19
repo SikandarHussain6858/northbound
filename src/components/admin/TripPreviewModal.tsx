@@ -11,7 +11,6 @@ import {
   Upload,
   Sparkles,
   FileText,
-  Infinity as InfinityIcon,
   ExternalLink,
   Download,
   ChevronLeft,
@@ -232,7 +231,7 @@ export const TripPreviewModal: React.FC<TripPreviewModalProps> = ({
               </div>
             </div>
             <div className="flex items-center space-x-2">
-              <InfinityIcon className="w-4 h-4 text-emerald-700" />
+              <CheckCircle2 className="w-4 h-4 text-emerald-700" />
               <div>
                 <span className="text-slate-400 block text-[10px] uppercase">Registration</span>
                 <span className="font-semibold text-emerald-700">
@@ -240,7 +239,7 @@ export const TripPreviewModal: React.FC<TripPreviewModalProps> = ({
                     ? 'Closed'
                     : trip.totalSeats && trip.totalSeats > 0
                     ? `${trip.totalSeats} Seat Cap`
-                    : 'Open (Unlimited)'}
+                    : 'Open'}
                 </span>
               </div>
             </div>

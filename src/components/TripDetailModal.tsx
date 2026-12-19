@@ -10,7 +10,6 @@ import {
   CreditCard,
   Sparkles,
   ArrowRight,
-  Infinity as InfinityIcon,
   FileText,
   ExternalLink,
   Download,
@@ -215,7 +214,7 @@ export const TripDetailModal: React.FC<TripDetailModalProps> = ({
               </div>
             </div>
             <div className="flex items-center space-x-2">
-              <InfinityIcon className={`w-4 h-4 ${canRegister ? 'text-emerald-700' : 'text-amber-700'}`} />
+              <CheckCircle2 className={`w-4 h-4 ${canRegister ? 'text-emerald-700' : 'text-amber-700'}`} />
               <div>
                 <span className="text-slate-400 block text-[10px] uppercase">Registration</span>
                 <span className={`font-semibold ${canRegister ? 'text-emerald-700' : 'text-amber-700'}`}>
@@ -225,7 +224,7 @@ export const TripDetailModal: React.FC<TripDetailModalProps> = ({
                     ? 'Sold Out'
                     : !trip.unlimitedCapacity && trip.spotsLeft !== null
                     ? `${trip.spotsLeft} seats left`
-                    : 'Open (Unlimited)'}
+                    : 'Open'}
                 </span>
               </div>
             </div>
