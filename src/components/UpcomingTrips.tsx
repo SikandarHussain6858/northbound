@@ -1,6 +1,11 @@
 import React, { useState } from 'react';
-import { Calendar, Users, MapPin, ArrowRight, Compass, Images, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Calendar, Users, MapPin, ArrowRight, Compass, Images, ChevronLeft, ChevronRight, Tag } from 'lucide-react';
 import { usePublicTrips } from '../services/api';
+import {
+  calculateTripPricing,
+  formatDiscountValue,
+  isEarlyBirdActive
+} from '../types/pricing';
 
 import type { Trip } from '../types/trip';
 
@@ -133,6 +138,11 @@ export const UpcomingTrips: React.FC<UpcomingTripsProps> = ({ onBookTrip, onSele
             const rawIdx = activeSlideByTrip[trip.id] ?? 0;
             const currentIdx = allPhotos.length > 0 ? Math.min(rawIdx, allPhotos.length - 1) : 0;
             const activePhoto = allPhotos[currentIdx] || trip.image;
+            const earlyBirdActive = isEarlyBirdActive(trip.discounts?.earlyBird);
+            const earlyBirdPricing = earlyBirdActive
+              ? calculateTripPricing(trip.pricePerPerson, 1, { earlyBird: trip.discounts?.earlyBird })
+              : null;
+            const groupOffer = trip.discounts?.group?.enabled ? trip.discounts.group : null;
 
             return (
               <article
@@ -260,10 +270,44 @@ export const UpcomingTrips: React.FC<UpcomingTripsProps> = ({ onBookTrip, onSele
                       <h3 className="font-volkhov font-bold text-lg sm:text-xl text-[#0F162A] leading-snug">
                         {trip.title}
                       </h3>
-                      <span className="font-volkhov font-bold text-base sm:text-lg text-[#0F162A] shrink-0">
-                        {trip.formattedPrice || trip.price}
-                      </span>
+                      <div className="text-right shrink-0">
+                        {earlyBirdPricing && earlyBirdPricing.totalDiscount > 0 ? (
+                          <>
+                            <span className="text-[11px] text-slate-400 line-through block leading-none">
+                              {trip.formattedPrice || trip.price}
+                            </span>
+                            <span className="font-volkhov font-bold text-base sm:text-lg text-emerald-700">
+                              PKR {earlyBirdPricing.finalPricePerPerson.toLocaleString()}
+                            </span>
+                          </>
+                        ) : (
+                          <span className="font-volkhov font-bold text-base sm:text-lg text-[#0F162A]">
+                            {trip.formattedPrice || trip.price}
+                          </span>
+                        )}
+                      </div>
                     </div>
+
+                    {(earlyBirdActive || groupOffer) && (
+                      <div className="flex flex-wrap items-center gap-1.5 mb-3">
+                        {earlyBirdActive && trip.discounts?.earlyBird && (
+                          <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 text-[11px] font-semibold">
+                            <Tag className="w-3 h-3" />
+                            <span>
+                              Early Bird: {formatDiscountValue(trip.discounts.earlyBird.type, trip.discounts.earlyBird.value)}
+                            </span>
+                          </span>
+                        )}
+                        {groupOffer && (
+                          <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200 text-[11px] font-semibold">
+                            <Users className="w-3 h-3" />
+                            <span>
+                              Group {groupOffer.minParticipants}+: {formatDiscountValue(groupOffer.type, groupOffer.value)}/person
+                            </span>
+                          </span>
+                        )}
+                      </div>
+                    )}
 
                     <div className="flex flex-wrap items-center gap-y-2 gap-x-5 text-xs sm:text-sm text-[#475569] mb-5 pb-4 border-b border-slate-100">
                       <span className="flex items-center space-x-1.5 font-medium">

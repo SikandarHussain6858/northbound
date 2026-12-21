@@ -14,9 +14,16 @@ import {
   ExternalLink,
   Download,
   ChevronLeft,
-  ChevronRight
+  ChevronRight,
+  Tag
 } from 'lucide-react';
 import type { Trip } from '../types/trip';
+import {
+  calculateTripPricing,
+  formatDateLabel,
+  formatDiscountValue,
+  isEarlyBirdActive
+} from '../types/pricing';
 import { ItineraryDayCard } from '../utils/itineraryUtils';
 
 interface TripDetailModalProps {
@@ -85,6 +92,11 @@ export const TripDetailModal: React.FC<TripDetailModalProps> = ({
   const isClosed = trip.registrationOpen === false;
   const isSoldOut = !trip.unlimitedCapacity && (trip.spotsLeft ?? 0) <= 0;
   const canRegister = !isClosed && !isSoldOut;
+  const earlyBirdActive = isEarlyBirdActive(trip.discounts?.earlyBird);
+  const earlyBirdPricing = earlyBirdActive
+    ? calculateTripPricing(trip.pricePerPerson, 1, { earlyBird: trip.discounts?.earlyBird })
+    : null;
+  const groupOffer = trip.discounts?.group?.enabled ? trip.discounts.group : null;
 
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 md:p-6 bg-black/70 backdrop-blur-sm overflow-hidden font-poppins">
@@ -184,11 +196,52 @@ export const TripDetailModal: React.FC<TripDetailModalProps> = ({
             </div>
             <div className="sm:text-right shrink-0">
               <span className="text-[11px] text-slate-400 block">Per Person</span>
-              <span className="font-volkhov font-bold text-2xl text-[#0F162A]">
-                {trip.formattedPrice || `PKR ${trip.pricePerPerson.toLocaleString()}`}
-              </span>
+              {earlyBirdPricing && earlyBirdPricing.totalDiscount > 0 ? (
+                <div className="flex flex-col sm:items-end">
+                  <span className="text-xs text-slate-400 line-through">
+                    PKR {trip.pricePerPerson.toLocaleString()}
+                  </span>
+                  <span className="font-volkhov font-bold text-2xl text-emerald-700">
+                    PKR {earlyBirdPricing.finalPricePerPerson.toLocaleString()}
+                  </span>
+                  {trip.discounts?.earlyBird?.validUntil && (
+                    <span className="text-[11px] font-semibold text-emerald-700">
+                      Early Bird until {formatDateLabel(trip.discounts.earlyBird.validUntil)}
+                    </span>
+                  )}
+                </div>
+              ) : (
+                <span className="font-volkhov font-bold text-2xl text-[#0F162A]">
+                  {trip.formattedPrice || `PKR ${trip.pricePerPerson.toLocaleString()}`}
+                </span>
+              )}
             </div>
           </div>
+
+          {(earlyBirdActive || groupOffer) && (
+            <div className="px-6 py-3 bg-emerald-50/80 border-y border-emerald-100 flex flex-wrap items-center gap-2.5 text-xs text-emerald-900">
+              <span className="inline-flex items-center space-x-1 font-bold uppercase tracking-wider text-[11px]">
+                <Tag className="w-3.5 h-3.5 text-emerald-700" />
+                <span>Available Discounts:</span>
+              </span>
+              {earlyBirdActive && trip.discounts?.earlyBird && (
+                <span className="px-2.5 py-1 rounded-full bg-white border border-emerald-200 font-semibold">
+                  {trip.discounts.earlyBird.label || 'Early Bird'}:{' '}
+                  {formatDiscountValue(trip.discounts.earlyBird.type, trip.discounts.earlyBird.value)}
+                  {trip.discounts.earlyBird.validUntil
+                    ? ` (until ${formatDateLabel(trip.discounts.earlyBird.validUntil)})`
+                    : ''}
+                </span>
+              )}
+              {groupOffer && (
+                <span className="px-2.5 py-1 rounded-full bg-white border border-emerald-200 font-semibold">
+                  {groupOffer.label || `Group ${groupOffer.minParticipants}+`}:{' '}
+                  {formatDiscountValue(groupOffer.type, groupOffer.value)}/person for{' '}
+                  {groupOffer.minParticipants}+ travelers
+                </span>
+              )}
+            </div>
+          )}
 
           {/* Metadata Strip */}
           <div className="px-6 py-4 bg-slate-50 grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs">

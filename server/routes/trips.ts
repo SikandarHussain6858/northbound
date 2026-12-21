@@ -16,7 +16,13 @@ import {
   ExcelColumnSelectionError,
   parseSelectedColumnsQuery
 } from '../services/excelExportService.js';
-import type { Trip, TripCustomField, TripPolicy, TripStatus } from '../../src/types/trip.js';
+import type {
+  Trip,
+  TripCustomField,
+  TripDiscounts,
+  TripPolicy,
+  TripStatus
+} from '../../src/types/trip.js';
 import type { BookingUploadedFile, CustomAnswer } from '../../src/types/booking.js';
 import { mapBookingRow, type BookingRow } from '../mappers.js';
 
@@ -192,6 +198,82 @@ function formConfigChanged(
     latest.receiptUploadRequired !== next.receiptUploadRequired ||
     (latest.paymentInstructions || '') !== (next.paymentInstructions || '')
   );
+}
+
+function normalizeAndValidateDiscounts(
+  raw: unknown,
+  isPublishing: boolean
+): { discounts?: TripDiscounts; error?: string } {
+  if (!raw || typeof raw !== 'object') {
+    return { discounts: undefined };
+  }
+  const obj = raw as Record<string, unknown>;
+  const stackingMode = obj.stackingMode === 'stack' ? 'stack' : 'best';
+  const result: TripDiscounts = { stackingMode };
+
+  if (obj.earlyBird && typeof obj.earlyBird === 'object') {
+    const eb = obj.earlyBird as Record<string, unknown>;
+    const enabled = Boolean(eb.enabled);
+    const type = eb.type === 'percentage' ? 'percentage' : 'fixed';
+    const rawVal = Number(eb.value ?? 0);
+    const validUntil = typeof eb.validUntil === 'string' ? eb.validUntil.trim() : '';
+    const label = typeof eb.label === 'string' && eb.label.trim() ? eb.label.trim().slice(0, 80) : undefined;
+
+    if (enabled) {
+      if (!Number.isFinite(rawVal) || rawVal < 0 || (isPublishing && rawVal <= 0)) {
+        return { error: 'Early Bird discount value must be greater than 0.' };
+      }
+      if (type === 'percentage' && rawVal > 100) {
+        return { error: 'Early Bird percentage discount cannot exceed 100%.' };
+      }
+      if (validUntil && !/^\d{4}-\d{2}-\d{2}$/.test(validUntil)) {
+        return { error: 'Early Bird valid-until date must be in YYYY-MM-DD format.' };
+      }
+      if (isPublishing && !validUntil) {
+        return { error: 'Please choose a Valid Until date for the Early Bird discount before publishing.' };
+      }
+      result.earlyBird = {
+        enabled: true,
+        type,
+        value: type === 'percentage' ? Math.round(rawVal * 100) / 100 : Math.round(rawVal),
+        validUntil,
+        ...(label ? { label } : {})
+      };
+    }
+  }
+
+  if (obj.group && typeof obj.group === 'object') {
+    const gd = obj.group as Record<string, unknown>;
+    const enabled = Boolean(gd.enabled);
+    const minParticipants = Math.floor(Number(gd.minParticipants ?? 0));
+    const type = gd.type === 'percentage' ? 'percentage' : 'fixed';
+    const rawVal = Number(gd.value ?? 0);
+    const label = typeof gd.label === 'string' && gd.label.trim() ? gd.label.trim().slice(0, 80) : undefined;
+
+    if (enabled) {
+      if (!Number.isFinite(minParticipants) || minParticipants < 2) {
+        return { error: 'Group discount minimum travelers must be at least 2.' };
+      }
+      if (!Number.isFinite(rawVal) || rawVal < 0 || (isPublishing && rawVal <= 0)) {
+        return { error: 'Group discount value must be greater than 0.' };
+      }
+      if (type === 'percentage' && rawVal > 100) {
+        return { error: 'Group percentage discount cannot exceed 100%.' };
+      }
+      result.group = {
+        enabled: true,
+        minParticipants,
+        type,
+        value: type === 'percentage' ? Math.round(rawVal * 100) / 100 : Math.round(rawVal),
+        ...(label ? { label } : {})
+      };
+    }
+  }
+
+  if (!result.earlyBird && !result.group) {
+    return { discounts: undefined };
+  }
+  return { discounts: result };
 }
 
 export function createTripsRouter(db: AppDatabase): Router {
@@ -386,6 +468,15 @@ export function createAdminTripsRouter(db: AppDatabase): Router {
           ? body.paymentInstructions.trim()
           : null;
 
+      const { discounts, error: discountError } = normalizeAndValidateDiscounts(
+        body.discounts,
+        status === 'Published'
+      );
+      if (discountError) {
+        res.status(400).json({ error: discountError });
+        return;
+      }
+
       const versionId = `fv_${tripId}_v1_${crypto.randomBytes(3).toString('hex')}`;
       const isPublishedFlag = status === 'Published' ? 1 : 0;
 
@@ -399,8 +490,8 @@ export function createAdminTripsRouter(db: AppDatabase): Router {
             description, activities_json, highlights_json, itinerary_json, included_json, excluded_json,
             instructions_json, policies_json, receipt_upload_enabled, receipt_upload_required,
             payment_instructions, active_form_version_id, active_form_version_number,
-            custom_fields_json, whatsapp_group_link, registration_open, status, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            custom_fields_json, whatsapp_group_link, discounts_json, registration_open, status, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `,
           tripId,
           title,
@@ -435,6 +526,7 @@ export function createAdminTripsRouter(db: AppDatabase): Router {
           1,
           JSON.stringify(customFields),
           typeof body.whatsappGroupLink === 'string' && body.whatsappGroupLink.trim() ? body.whatsappGroupLink.trim() : null,
+          discounts ? JSON.stringify(discounts) : null,
           registrationOpen ? 1 : 0,
           status,
           now,
@@ -565,6 +657,15 @@ export function createAdminTripsRouter(db: AppDatabase): Router {
             : undefined
           : existing.paymentInstructions;
 
+      const { discounts: nextDiscounts, error: discountError } =
+        body.discounts !== undefined
+          ? normalizeAndValidateDiscounts(body.discounts, status === 'Published')
+          : normalizeAndValidateDiscounts(existing.discounts, status === 'Published');
+      if (discountError) {
+        res.status(400).json({ error: discountError });
+        return;
+      }
+
       await db.transaction(async (tx) => {
         const latestVersion = await getLatestFormVersion(tx, id);
         let activeVersionId = latestVersion?.id ?? existing.activeFormVersionId ?? `fv_${id}_v1`;
@@ -665,7 +766,7 @@ export function createAdminTripsRouter(db: AppDatabase): Router {
             activities_json = ?, highlights_json = ?, itinerary_json = ?, included_json = ?, excluded_json = ?,
             instructions_json = ?, policies_json = ?, receipt_upload_enabled = ?, receipt_upload_required = ?,
             payment_instructions = ?, active_form_version_id = ?, active_form_version_number = ?,
-            custom_fields_json = ?, whatsapp_group_link = ?, registration_open = ?, status = ?, updated_at = ?
+            custom_fields_json = ?, whatsapp_group_link = ?, discounts_json = ?, registration_open = ?, status = ?, updated_at = ?
           WHERE id = ?
         `,
           title,
@@ -705,6 +806,7 @@ export function createAdminTripsRouter(db: AppDatabase): Router {
           activeVersionNumber,
           JSON.stringify(nextCustomFields),
           body.whatsappGroupLink !== undefined ? body.whatsappGroupLink || null : existing.whatsappGroupLink ?? null,
+          nextDiscounts ? JSON.stringify(nextDiscounts) : null,
           registrationOpen ? 1 : 0,
           status,
           now,
@@ -748,6 +850,11 @@ export function createAdminTripsRouter(db: AppDatabase): Router {
           res.status(400).json({
             error: `Cannot publish incomplete draft. Please fill in: ${missing.join(', ')}.`
           });
+          return;
+        }
+        const { error: discountError } = normalizeAndValidateDiscounts(existing.discounts, true);
+        if (discountError) {
+          res.status(400).json({ error: discountError });
           return;
         }
       }

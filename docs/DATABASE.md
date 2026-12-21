@@ -24,11 +24,11 @@
 
 #### `trips`
 - **Purpose:** Stores curated Northern Pakistan expeditions, pricing, capacity (`total_seats = 0` means unlimited capacity; `> 0` means an optional seat cap), registration status (`registration_open`: `1` open, `0` closed), itinerary, and per-trip registration form schema (`custom_fields_json`).
-- **Columns:** `id`, `title`, `destination`, `location`, `season`, `dates`, `departure_date`, `return_date`, `duration`, `price_per_person`, `formatted_price`, `group_size`, `total_seats`, `registration_open`, `badge`, `badge_color`, `image`, `fallback_image`, `additional_images_json`, `description`, `highlights_json`, `itinerary_json`, `included_json`, `excluded_json`, `instructions_json`, `custom_fields_json`, `whatsapp_group_link`, `status` (`Draft` | `Published` | `Archived` | `Completed`), `is_financially_reconciled`, `reconciled_at`, `created_at`, `updated_at`.
+- **Columns:** `id`, `title`, `destination`, `location`, `season`, `dates`, `departure_date`, `return_date`, `duration`, `price_per_person`, `formatted_price`, `group_size`, `total_seats`, `registration_open`, `badge`, `badge_color`, `image`, `fallback_image`, `additional_images_json`, `description`, `highlights_json`, `itinerary_json`, `included_json`, `excluded_json`, `instructions_json`, `custom_fields_json`, `whatsapp_group_link`, `discounts_json`, `status` (`Draft` | `Published` | `Archived` | `Completed`), `is_financially_reconciled`, `reconciled_at`, `created_at`, `updated_at`.
 
 #### `bookings`
 - **Purpose:** Stores every customer reservation submitted via the website or admin panel.
-- **Columns:** `id`, `booking_reference` (UNIQUE, `NB-YYYY-XXXX`), `trip_id` (FK → `trips.id`), `trip_title`, `customer_name`, `phone_number`, `email`, `number_of_participants`, `participants_json`, `total_booking_amount`, `formatted_amount`, `booking_date`, `booking_status` (`Pending` | `Confirmed` | `Cancelled`), `payment_json`, `special_requests`, `custom_answers_json`, `payment_receipt_url`, `payment_reference`, `payment_verified_at`, `payment_verified_by`, `created_at`, `updated_at`.
+- **Columns:** `id`, `booking_reference` (UNIQUE, `NB-YYYY-XXXX`), `trip_id` (FK → `trips.id`), `trip_title`, `customer_name`, `phone_number`, `email`, `number_of_participants`, `participants_json`, `total_booking_amount`, `formatted_amount`, `pricing_breakdown_json`, `booking_date`, `booking_status` (`Pending` | `Confirmed` | `Cancelled`), `payment_json`, `special_requests`, `custom_answers_json`, `payment_receipt_url`, `payment_reference`, `payment_verified_at`, `payment_verified_by`, `created_at`, `updated_at`.
 
 #### `booking_audit_logs`
 - **Purpose:** Immutable chronological history of every booking creation, status change, and payment verification.

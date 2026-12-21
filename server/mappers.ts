@@ -1,10 +1,17 @@
 import type { DbExecutor } from './db.js';
-import type { Trip, TripCustomField, TripFormVersion, TripPolicy } from '../src/types/trip.js';
+import type {
+  Trip,
+  TripCustomField,
+  TripDiscounts,
+  TripFormVersion,
+  TripPolicy
+} from '../src/types/trip.js';
 import type {
   Booking,
   BookingAuditLog,
   BookingEmailLog,
-  BookingInternalNote
+  BookingInternalNote,
+  BookingPricingBreakdown
 } from '../src/types/booking.js';
 
 export interface TripRow {
@@ -41,6 +48,7 @@ export interface TripRow {
   active_form_version_number?: number | null;
   custom_fields_json: string;
   whatsapp_group_link?: string | null;
+  discounts_json?: string | null;
   registration_open?: number | null;
   status: string;
   is_financially_reconciled?: number | null;
@@ -94,6 +102,7 @@ export interface BookingRow {
   payment_reference?: string | null;
   payment_verified_at?: string | null;
   payment_verified_by?: string | null;
+  pricing_breakdown_json?: string | null;
 }
 
 function safeJsonParse<T>(raw: string | null | undefined, fallback: T): T {
@@ -196,6 +205,7 @@ export function mapTripRow(row: TripRow): Trip {
         : 1,
     customFields: safeJsonParse(row.custom_fields_json, []),
     whatsappGroupLink: row.whatsapp_group_link ?? undefined,
+    discounts: safeJsonParse<TripDiscounts | undefined>(row.discounts_json, undefined),
     status: row.status as Trip['status'],
     isFinanciallyReconciled:
       row.is_financially_reconciled !== undefined && row.is_financially_reconciled !== null
@@ -324,6 +334,10 @@ export async function mapBookingRow(db: DbExecutor, row: BookingRow): Promise<Bo
     participants: safeJsonParse(row.participants_json, []),
     totalBookingAmount: row.total_booking_amount,
     formattedAmount: row.formatted_amount,
+    pricingBreakdown: safeJsonParse<BookingPricingBreakdown | undefined>(
+      row.pricing_breakdown_json,
+      undefined
+    ),
     bookingDate: row.booking_date,
     bookingStatus: row.booking_status as Booking['bookingStatus'],
     payment: safeJsonParse(row.payment_json, { status: 'Unpaid', amountReceived: 0 }),

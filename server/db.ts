@@ -448,6 +448,9 @@ export async function initDatabase(dbPath?: string): Promise<AppDatabase> {
   if (!tripCols.includes('registration_open')) {
     await db.run('ALTER TABLE trips ADD COLUMN registration_open INTEGER NOT NULL DEFAULT 1');
   }
+  if (!tripCols.includes('discounts_json')) {
+    await db.run('ALTER TABLE trips ADD COLUMN discounts_json TEXT');
+  }
 
   const bookingCols = (await db.all<{ name: string }>('PRAGMA table_info(bookings)')).map((c) => c.name);
   if (!bookingCols.includes('payment_receipt_url')) {
@@ -482,6 +485,9 @@ export async function initDatabase(dbPath?: string): Promise<AppDatabase> {
   }
   if (!bookingCols.includes('boarding_pass_file_id')) {
     await db.run('ALTER TABLE bookings ADD COLUMN boarding_pass_file_id TEXT');
+  }
+  if (!bookingCols.includes('pricing_breakdown_json')) {
+    await db.run('ALTER TABLE bookings ADD COLUMN pricing_breakdown_json TEXT');
   }
   if (!bookingCols.includes('confirmation_email_sent_at')) {
     await db.run('ALTER TABLE bookings ADD COLUMN confirmation_email_sent_at TEXT');

@@ -1,5 +1,29 @@
 export type TripSeason = 'autumn-winter' | 'spring-summer';
 export type TripStatus = 'Draft' | 'Published' | 'Archived' | 'Completed';
+export type DiscountValueType = 'fixed' | 'percentage';
+export type DiscountStackingMode = 'best' | 'stack';
+
+export interface EarlyBirdDiscount {
+  enabled: boolean;
+  type: DiscountValueType;
+  value: number;          // PKR off per person (fixed) or 1..100 (percentage)
+  validUntil: string;     // YYYY-MM-DD (inclusive, PKT)
+  label?: string;         // default: "Early Bird Discount"
+}
+
+export interface GroupDiscount {
+  enabled: boolean;
+  minParticipants: number; // integer >= 2
+  type: DiscountValueType;
+  value: number;           // PKR off per person (fixed) or 1..100 (percentage)
+  label?: string;          // default: "Group Discount"
+}
+
+export interface TripDiscounts {
+  earlyBird?: EarlyBirdDiscount;
+  group?: GroupDiscount;
+  stackingMode?: DiscountStackingMode; // default: 'best'
+}
 export type CustomFieldType =
   | 'short_text'
   | 'long_text'
@@ -93,6 +117,7 @@ export interface Trip {
   activeFormVersionNumber?: number;
   customFields?: TripCustomField[]; // Dynamic Google Form style reservation fields
   whatsappGroupLink?: string;       // Optional WhatsApp group invite link
+  discounts?: TripDiscounts;        // Optional Early Bird & Group discounts
   status: TripStatus;             // Draft | Published | Archived | Completed
   isFinanciallyReconciled?: boolean; // Trip finance closed & reconciled
   reconciledAt?: string;          // ISO date timestamp when reconciled

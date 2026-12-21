@@ -349,6 +349,26 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
                     </span>
                   </div>
                 </div>
+                {booking.pricingBreakdown && booking.pricingBreakdown.totalDiscount > 0 && (
+                  <div className="pt-2 border-t border-slate-200/70 space-y-1 text-xs">
+                    <div className="flex items-center justify-between text-slate-500">
+                      <span>
+                        Subtotal ({booking.pricingBreakdown.participants} × PKR{' '}
+                        {booking.pricingBreakdown.basePricePerPerson.toLocaleString()})
+                      </span>
+                      <span>PKR {booking.pricingBreakdown.subtotal.toLocaleString()}</span>
+                    </div>
+                    {booking.pricingBreakdown.appliedDiscounts.map((d, i) => (
+                      <div
+                        key={`${d.kind}-${i}`}
+                        className="flex items-center justify-between text-emerald-700 font-semibold"
+                      >
+                        <span>{d.label}</span>
+                        <span>-PKR {d.totalSavings.toLocaleString()}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           </div>

@@ -13,13 +13,16 @@ import {
   X,
   Lock,
   Download,
-  ExternalLink
+  ExternalLink,
+  Users,
+  Tag
 } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
 import { api, notifyTripsRefresh, type FileUploadPayload } from '../services/api';
 import { fileToOptimizedDataUrl } from '../utils/imageUtils';
 import { Booking, CustomAnswer } from '../types/booking';
 import { Trip } from '../types/trip';
+import { calculateTripPricing, formatDiscountValue } from '../types/pricing';
 
 interface ReservationModalProps {
   isOpen: boolean;
@@ -84,6 +87,7 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
   const [customerName, setCustomerName] = useState('');
   const [phoneNumber, setPhoneNumber] = useState('');
   const [email, setEmail] = useState('');
+  const [numberOfParticipants, setNumberOfParticipants] = useState(1);
   const [specialRequests, setSpecialRequests] = useState('');
   const [customAnswers, setCustomAnswers] = useState<Record<string, string | number | boolean | string[]>>({});
   const [fileUploads, setFileUploads] = useState<Record<string, FileUploadPayload>>({});
@@ -101,6 +105,7 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
   useEffect(() => {
     if (!isOpen || !trip) return;
     setLiveTrip(trip);
+    setNumberOfParticipants(1);
     setPolicyAcks({});
     setIdempotencyKey(
       typeof crypto !== 'undefined' && crypto.randomUUID
@@ -139,7 +144,17 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
 
   const activeTrip = liveTrip || trip;
   const pricePerPerson = activeTrip.pricePerPerson || 0;
-  const totalAmount = pricePerPerson;
+  const maxParticipants =
+    !activeTrip.unlimitedCapacity && activeTrip.spotsLeft !== null
+      ? Math.max(1, Math.min(12, activeTrip.spotsLeft))
+      : 12;
+  const safeParticipants = Math.max(1, Math.min(maxParticipants, numberOfParticipants));
+  const pricingBreakdown = calculateTripPricing(
+    pricePerPerson,
+    safeParticipants,
+    activeTrip.discounts
+  );
+  const groupOffer = activeTrip.discounts?.group?.enabled ? activeTrip.discounts.group : null;
   const receiptEnabled = activeTrip.receiptUploadEnabled !== false;
   const receiptRequired = receiptEnabled && Boolean(activeTrip.receiptUploadRequired);
   const isClosed = activeTrip.registrationOpen === false;
@@ -294,7 +309,7 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
         customerName: customerName.trim(),
         phoneNumber: phoneNumber.trim(),
         email: email.trim(),
-        numberOfParticipants: 1,
+        numberOfParticipants: safeParticipants,
         specialRequests: specialRequests.trim() || undefined,
         idempotencyKey,
         customAnswers: formattedCustomAnswers,
@@ -347,6 +362,7 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
     setCustomerName('');
     setPhoneNumber('');
     setEmail('');
+    setNumberOfParticipants(1);
     setSpecialRequests('');
     setCustomAnswers({});
     setFileUploads({});
@@ -390,9 +406,21 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
                 <span className="font-mono font-bold text-slate-900">{confirmedBooking.bookingReference}</span>
               </div>
               <div className="flex justify-between">
+                <span className="text-slate-400">Travelers:</span>
+                <span className="font-semibold text-slate-900">
+                  {confirmedBooking.numberOfParticipants}
+                </span>
+              </div>
+              <div className="flex justify-between">
                 <span className="text-slate-400">Total Amount:</span>
                 <span className="font-bold text-slate-900">{confirmedBooking.formattedAmount}</span>
               </div>
+              {confirmedBooking.pricingBreakdown && confirmedBooking.pricingBreakdown.totalDiscount > 0 && (
+                <div className="flex justify-between text-emerald-700 font-semibold">
+                  <span>You Saved:</span>
+                  <span>-PKR {confirmedBooking.pricingBreakdown.totalDiscount.toLocaleString()}</span>
+                </div>
+              )}
               <div className="flex justify-between">
                 <span className="text-slate-400">Status:</span>
                 <span className="font-semibold text-amber-700">Pending</span>
@@ -586,13 +614,85 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
                 </div>
               </div>
 
-              <div className="bg-slate-50 px-4 py-3 rounded-xl border border-slate-100 flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-600 uppercase tracking-wider">
-                  Registration Fee (Per Person)
-                </span>
-                <span className="font-volkhov font-bold text-sm sm:text-base text-[#0F162A]">
-                  PKR {totalAmount.toLocaleString()}
-                </span>
+              <div className="bg-slate-50 p-4 rounded-xl border border-slate-200/80 space-y-2.5">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <span className="text-xs font-semibold text-[#0F162A] uppercase tracking-wider flex items-center space-x-1.5">
+                      <Users className="w-3.5 h-3.5 text-slate-600" />
+                      <span>Number of Travelers</span>
+                    </span>
+                    <span className="text-[11px] text-slate-500">
+                      PKR {pricePerPerson.toLocaleString()} per person
+                    </span>
+                  </div>
+                  <div className="inline-flex items-center rounded-xl border border-slate-200 bg-white overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => setNumberOfParticipants((prev) => Math.max(1, prev - 1))}
+                      disabled={safeParticipants <= 1}
+                      aria-label="Decrease travelers"
+                      className="px-3 py-1.5 text-sm font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+                    >
+                      −
+                    </button>
+                    <span className="px-3.5 py-1.5 text-sm font-bold text-[#0F162A] min-w-[2.25rem] text-center">
+                      {safeParticipants}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setNumberOfParticipants((prev) => Math.min(maxParticipants, prev + 1))
+                      }
+                      disabled={safeParticipants >= maxParticipants}
+                      aria-label="Increase travelers"
+                      className="px-3 py-1.5 text-sm font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+
+                {groupOffer && safeParticipants < groupOffer.minParticipants && (
+                  <div className="px-3 py-2 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-800 text-[11px] font-medium flex items-center space-x-1.5">
+                    <Tag className="w-3.5 h-3.5 shrink-0 text-indigo-600" />
+                    <span>
+                      Add {groupOffer.minParticipants - safeParticipants} more traveler
+                      {groupOffer.minParticipants - safeParticipants === 1 ? '' : 's'} to unlock{' '}
+                      <strong>{groupOffer.label || `Group ${groupOffer.minParticipants}+`}</strong> (
+                      {formatDiscountValue(groupOffer.type, groupOffer.value)}/person)!
+                    </span>
+                  </div>
+                )}
+
+                <div className="pt-2 border-t border-slate-200/80 space-y-1 text-xs">
+                  {pricingBreakdown.totalDiscount > 0 && (
+                    <>
+                      <div className="flex items-center justify-between text-slate-500">
+                        <span>
+                          Subtotal ({safeParticipants} × PKR {pricePerPerson.toLocaleString()})
+                        </span>
+                        <span>PKR {pricingBreakdown.subtotal.toLocaleString()}</span>
+                      </div>
+                      {pricingBreakdown.appliedDiscounts.map((d, idx) => (
+                        <div
+                          key={`${d.kind}-${idx}`}
+                          className="flex items-center justify-between text-emerald-700 font-semibold"
+                        >
+                          <span>{d.label}</span>
+                          <span>-PKR {d.totalSavings.toLocaleString()}</span>
+                        </div>
+                      ))}
+                    </>
+                  )}
+                  <div className="flex items-center justify-between pt-1">
+                    <span className="text-xs font-semibold text-slate-700 uppercase tracking-wider">
+                      Total Payable
+                    </span>
+                    <span className="font-volkhov font-bold text-sm sm:text-base text-[#0F162A]">
+                      PKR {pricingBreakdown.finalTotal.toLocaleString()}
+                    </span>
+                  </div>
+                </div>
               </div>
 
               {/* Dynamic Custom Registration Questions */}

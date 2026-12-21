@@ -30,7 +30,7 @@
 - **Purpose:** Create a new `Pending` booking with server-side validation, required `customFields` enforcement, and atomic seat reservation.
 - **Auth:** Public
 - **Request Body:** `{ tripId, customerName, phoneNumber, email, numberOfParticipants, specialRequests?, customAnswers? }`
-- **Success (`201`):** `{ "booking": Booking, "tripSpotsLeft": number }`
+- **Success (`201`):** `{ "booking": Booking, "tripSpotsLeft": number }` (includes server-computed `pricingBreakdown` when discounts apply).
 - **Errors:** `400` (validation / missing custom field), `404` (trip not found/unpublished), `409` (insufficient seats / sold out)
 - **Side Effects:** Inserts into `bookings` + `booking_audit_logs` inside `BEGIN IMMEDIATE`. *(V2: optional Google Sheet append; V3: sends Pending email; V4: upserts `customers`.)*
 
@@ -76,8 +76,8 @@
 - `GET /api/admin/trips` — List all trips (`Draft`, `Published`, `Completed`) with live `bookedSeats` & `spotsLeft`.
 - `GET /api/media/:id` — Public endpoint serving admin-uploaded trip images and trip policy PDFs (`inline` by default, `attachment` with `?download=1`) with immutable cache headers.
 - `POST /api/admin/media` — Admin-protected upload endpoint accepting JPG, PNG, WEBP, GIF images and `application/pdf` policy documents (`<= 3 MB`, base64 JSON).
-- `POST /api/admin/trips` — Create a new expedition (supports partial `Draft` auto-saves; enforces required fields when `status = 'Published'`, including `customFields` and `policies` with optional PDF attachment + acknowledgement checkbox).
-- `PUT /api/admin/trips/:id` — Update trip details, pricing, capacity, status, `whatsappGroupLink`, or `customFields` (enforces required fields when publishing).
+- `POST /api/admin/trips` — Create a new expedition (supports partial `Draft` auto-saves; enforces required fields when `status = 'Published'`, including `customFields`, `discounts` for Early Bird & Group discounts, and `policies` with optional PDF attachment + acknowledgement checkbox).
+- `PUT /api/admin/trips/:id` — Update trip details, pricing, `discounts`, capacity, status, `whatsappGroupLink`, or `customFields` (enforces required fields when publishing).
 - `PATCH /api/admin/trips/:id/status` — Quick Publish / Unpublish / Archive / Mark Completed toggle (rejects publishing incomplete drafts with `400`).
 - `PATCH /api/admin/trips/:id/registration` — Toggle `registrationOpen` (Google-Form-style accepting responses switch).
 - `DELETE /api/admin/trips/:id` — Delete trip (blocked with `409` if active bookings exist unless `?force=true` is passed).

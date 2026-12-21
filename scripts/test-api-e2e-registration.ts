@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
+import ExcelJS from 'exceljs';
 import { createApp } from '../server/index.js';
 
 const TINY_PNG_BASE64 =
@@ -610,6 +611,250 @@ async function runTests() {
     };
     assert.equal(publishedFromDraft.status, 'Published');
     console.log('✓ Partial Draft save, incomplete publish block (400), and completion verified');
+
+    // 13. Early Bird & Group Discounts validation, server-side calculation & Excel export
+    const invalidDiscountRes = await fetch(`${baseUrl}/admin/trips`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        title: 'Invalid Discount Trip',
+        destination: 'Hunza',
+        departureDate: '2027-10-01',
+        returnDate: '2027-10-05',
+        pricePerPerson: 50000,
+        image: '/photos/hunza-autumn.jpg',
+        description: 'Testing invalid discounts',
+        status: 'Published',
+        discounts: {
+          group: { enabled: true, minParticipants: 1, type: 'percentage', value: 10 }
+        }
+      })
+    });
+    assert.equal(invalidDiscountRes.status, 400);
+
+    const invalidPctRes = await fetch(`${baseUrl}/admin/trips`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        title: 'Invalid Percentage Trip',
+        destination: 'Hunza',
+        departureDate: '2027-10-01',
+        returnDate: '2027-10-05',
+        pricePerPerson: 50000,
+        image: '/photos/hunza-autumn.jpg',
+        description: 'Testing percentage > 100',
+        status: 'Published',
+        discounts: {
+          earlyBird: { enabled: true, type: 'percentage', value: 150, validUntil: '2099-12-31' }
+        }
+      })
+    });
+    assert.equal(invalidPctRes.status, 400);
+
+    const discountTripRes = await fetch(`${baseUrl}/admin/trips`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        title: 'Discounted Expedition Test',
+        destination: 'Skardu',
+        departureDate: '2027-10-10',
+        returnDate: '2027-10-15',
+        pricePerPerson: 50000,
+        image: '/photos/skardu-kachura.jpg',
+        description: 'Testing Early Bird and Group discounts.',
+        status: 'Published',
+        receiptUploadEnabled: false,
+        discounts: {
+          earlyBird: {
+            enabled: true,
+            type: 'fixed',
+            value: 5000,
+            validUntil: '2099-12-31',
+            label: 'Early Bird Special'
+          },
+          group: {
+            enabled: true,
+            minParticipants: 3,
+            type: 'percentage',
+            value: 20,
+            label: 'Squad 3+ Discount'
+          },
+          stackingMode: 'best'
+        }
+      })
+    });
+    assert.equal(discountTripRes.status, 201);
+    const { trip: discountTrip } = (await discountTripRes.json()) as {
+      trip: { id: string };
+    };
+
+    // Single traveler gets Early Bird (5000 off -> 45000)
+    const ebSingleRes = await fetch(`${baseUrl}/bookings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        tripId: discountTrip.id,
+        customerName: 'Early Bird Solo',
+        phoneNumber: '+92 300 1112233',
+        email: 'eb.solo@example.com',
+        numberOfParticipants: 1
+      })
+    });
+    assert.equal(ebSingleRes.status, 201);
+    const { booking: ebSingleBooking } = (await ebSingleRes.json()) as {
+      booking: {
+        bookingReference: string;
+        totalBookingAmount: number;
+        pricingBreakdown: {
+          subtotal: number;
+          totalDiscount: number;
+          finalTotal: number;
+          appliedDiscounts: Array<{ kind: string; label: string }>;
+        };
+      };
+    };
+    assert.equal(ebSingleBooking.totalBookingAmount, 45000);
+    assert.equal(ebSingleBooking.pricingBreakdown.totalDiscount, 5000);
+    assert.equal(ebSingleBooking.pricingBreakdown.appliedDiscounts[0]?.kind, 'early_bird');
+
+    // 3 travelers under 'best' mode: Group 20% (10k/person = 30k) beats Early Bird (5k/person = 15k)
+    const bestGroupRes = await fetch(`${baseUrl}/bookings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        tripId: discountTrip.id,
+        customerName: 'Best Mode Group',
+        phoneNumber: '+92 300 2223344',
+        email: 'best.group@example.com',
+        numberOfParticipants: 3
+      })
+    });
+    assert.equal(bestGroupRes.status, 201);
+    const { booking: bestGroupBooking } = (await bestGroupRes.json()) as {
+      booking: {
+        totalBookingAmount: number;
+        pricingBreakdown: {
+          subtotal: number;
+          totalDiscount: number;
+          appliedDiscounts: Array<{ kind: string }>;
+        };
+      };
+    };
+    assert.equal(bestGroupBooking.pricingBreakdown.subtotal, 150000);
+    assert.equal(bestGroupBooking.pricingBreakdown.totalDiscount, 30000);
+    assert.equal(bestGroupBooking.totalBookingAmount, 120000);
+    assert.equal(bestGroupBooking.pricingBreakdown.appliedDiscounts.length, 1);
+    assert.equal(bestGroupBooking.pricingBreakdown.appliedDiscounts[0]?.kind, 'group');
+
+    // Switch trip to 'stack' mode -> 3 travelers get both (15k + 30k = 45k off -> 105k)
+    const stackUpdateRes = await fetch(`${baseUrl}/admin/trips/${discountTrip.id}`, {
+      method: 'PUT',
+      headers: authHeaders,
+      body: JSON.stringify({
+        discounts: {
+          earlyBird: {
+            enabled: true,
+            type: 'fixed',
+            value: 5000,
+            validUntil: '2099-12-31',
+            label: 'Early Bird Special'
+          },
+          group: {
+            enabled: true,
+            minParticipants: 3,
+            type: 'percentage',
+            value: 20,
+            label: 'Squad 3+ Discount'
+          },
+          stackingMode: 'stack'
+        }
+      })
+    });
+    assert.equal(stackUpdateRes.status, 200);
+
+    const stackGroupRes = await fetch(`${baseUrl}/bookings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        tripId: discountTrip.id,
+        customerName: 'Stacked Group',
+        phoneNumber: '+92 300 3334455',
+        email: 'stack.group@example.com',
+        numberOfParticipants: 3
+      })
+    });
+    assert.equal(stackGroupRes.status, 201);
+    const { booking: stackGroupBooking } = (await stackGroupRes.json()) as {
+      booking: {
+        totalBookingAmount: number;
+        pricingBreakdown: { totalDiscount: number; appliedDiscounts: Array<{ kind: string }> };
+      };
+    };
+    assert.equal(stackGroupBooking.pricingBreakdown.totalDiscount, 45000);
+    assert.equal(stackGroupBooking.totalBookingAmount, 105000);
+    assert.equal(stackGroupBooking.pricingBreakdown.appliedDiscounts.length, 2);
+
+    // Expired Early Bird cutoff does not apply to new single-seat booking
+    const expiredUpdateRes = await fetch(`${baseUrl}/admin/trips/${discountTrip.id}`, {
+      method: 'PUT',
+      headers: authHeaders,
+      body: JSON.stringify({
+        discounts: {
+          earlyBird: {
+            enabled: true,
+            type: 'fixed',
+            value: 5000,
+            validUntil: '2020-01-01',
+            label: 'Early Bird Special'
+          },
+          group: {
+            enabled: true,
+            minParticipants: 3,
+            type: 'percentage',
+            value: 20,
+            label: 'Squad 3+ Discount'
+          },
+          stackingMode: 'best'
+        }
+      })
+    });
+    assert.equal(expiredUpdateRes.status, 200);
+
+    const expiredBookingRes = await fetch(`${baseUrl}/bookings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        tripId: discountTrip.id,
+        customerName: 'Full Price Solo',
+        phoneNumber: '+92 300 4445566',
+        email: 'full.solo@example.com',
+        numberOfParticipants: 1
+      })
+    });
+    assert.equal(expiredBookingRes.status, 201);
+    const { booking: fullPriceBooking } = (await expiredBookingRes.json()) as {
+      booking: { totalBookingAmount: number; pricingBreakdown: { totalDiscount: number } };
+    };
+    assert.equal(fullPriceBooking.totalBookingAmount, 50000);
+    assert.equal(fullPriceBooking.pricingBreakdown.totalDiscount, 0);
+
+    // Excel export includes Discount Applied column
+    const discountXlsxRes = await fetch(
+      `${baseUrl}/admin/bookings/export.xlsx?tripId=${encodeURIComponent(discountTrip.id)}&col=customer_name&col=discount_applied`,
+      { headers: { Authorization: `Bearer ${token}` } }
+    );
+    assert.equal(discountXlsxRes.status, 200);
+    const discountWb = new ExcelJS.Workbook();
+    await discountWb.xlsx.load(Buffer.from(await discountXlsxRes.arrayBuffer()) as any);
+    const discountSheet = discountWb.worksheets[0];
+    assert.deepEqual(
+      [discountSheet.getRow(1).getCell(1).value, discountSheet.getRow(1).getCell(2).value],
+      ['Customer Name', 'Discount Applied']
+    );
+    const discountCellValues = [2, 3, 4, 5].map((r) => String(discountSheet.getRow(r).getCell(2).value || ''));
+    assert.ok(discountCellValues.some((v) => v.includes('Early Bird Special')));
+    assert.ok(discountCellValues.some((v) => v.includes('Squad 3+ Discount')));
+    console.log('✓ Early Bird & Group discounts, stacking modes, expiry, and Excel export verified');
 
     // Archive trip
     const archiveRes = await fetch(`${baseUrl}/admin/trips/${draftTrip.id}/status`, {

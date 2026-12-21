@@ -149,6 +149,12 @@ export async function buildRegistrationsWorkbookBuffer(
     email: ({ booking: b }) => String(b.email),
     participants: ({ booking: b }) => Number(b.numberOfParticipants || 1),
     total_amount: ({ booking: b }) => Number(b.totalBookingAmount || 0),
+    discount_applied: ({ booking: b }) => {
+      const bd = b.pricingBreakdown;
+      if (!bd || bd.totalDiscount <= 0 || bd.appliedDiscounts.length === 0) return '';
+      const labels = bd.appliedDiscounts.map((d) => d.label).join(' + ');
+      return `${labels} (-PKR ${bd.totalDiscount.toLocaleString('en-US')})`;
+    },
     payment_status: ({ booking: b }) =>
       b.payment?.status === 'Paid' ? 'Verified' : 'Pending Verification',
     payment_ref: ({ booking: b }) => (b.paymentReference ? String(b.paymentReference) : ''),

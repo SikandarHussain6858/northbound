@@ -21,7 +21,9 @@ import {
   ExternalLink,
   Star,
   ChevronLeft,
-  ChevronRight
+  ChevronRight,
+  Tag,
+  Users
 } from 'lucide-react';
 import {
   Trip,
@@ -30,8 +32,12 @@ import {
   TripItineraryDay,
   TripCustomField,
   TripPolicy,
-  CustomFieldType
+  CustomFieldType,
+  DiscountValueType,
+  DiscountStackingMode,
+  TripDiscounts
 } from '../../types/trip';
+import { calculateTripPricing, formatDiscountValue } from '../../types/pricing';
 import { api, SESSION_STORAGE_KEY } from '../../services/api';
 import type { AuthSession } from '../../types/auth';
 import { fileToOptimizedDataUrl } from '../../utils/imageUtils';
@@ -245,6 +251,39 @@ export const TripFormModal: React.FC<TripFormModalProps> = ({
   );
   const [registrationOpen, setRegistrationOpen] = useState<boolean>(
     initialTrip?.registrationOpen ?? true
+  );
+  const [earlyBirdEnabled, setEarlyBirdEnabled] = useState<boolean>(
+    Boolean(initialTrip?.discounts?.earlyBird?.enabled)
+  );
+  const [earlyBirdType, setEarlyBirdType] = useState<DiscountValueType>(
+    initialTrip?.discounts?.earlyBird?.type || 'fixed'
+  );
+  const [earlyBirdValue, setEarlyBirdValue] = useState<number>(
+    initialTrip?.discounts?.earlyBird?.value ?? 5000
+  );
+  const [earlyBirdValidUntil, setEarlyBirdValidUntil] = useState<string>(
+    initialTrip?.discounts?.earlyBird?.validUntil || ''
+  );
+  const [earlyBirdLabel, setEarlyBirdLabel] = useState<string>(
+    initialTrip?.discounts?.earlyBird?.label || ''
+  );
+  const [groupDiscountEnabled, setGroupDiscountEnabled] = useState<boolean>(
+    Boolean(initialTrip?.discounts?.group?.enabled)
+  );
+  const [groupMinParticipants, setGroupMinParticipants] = useState<number>(
+    initialTrip?.discounts?.group?.minParticipants ?? 3
+  );
+  const [groupDiscountType, setGroupDiscountType] = useState<DiscountValueType>(
+    initialTrip?.discounts?.group?.type || 'fixed'
+  );
+  const [groupDiscountValue, setGroupDiscountValue] = useState<number>(
+    initialTrip?.discounts?.group?.value ?? 3000
+  );
+  const [groupDiscountLabel, setGroupDiscountLabel] = useState<string>(
+    initialTrip?.discounts?.group?.label || ''
+  );
+  const [discountStackingMode, setDiscountStackingMode] = useState<DiscountStackingMode>(
+    initialTrip?.discounts?.stackingMode || 'best'
   );
   const [description, setDescription] = useState(
     initialTrip?.description ||
@@ -790,6 +829,29 @@ export const TripFormModal: React.FC<TripFormModalProps> = ({
       activeFormVersionNumber: initialTrip?.activeFormVersionNumber ?? 1,
       customFields: customFields.filter((f) => f.label.trim().length > 0),
       whatsappGroupLink: whatsappGroupLink.trim() || undefined,
+      discounts: (() => {
+        if (!earlyBirdEnabled && !groupDiscountEnabled) return undefined;
+        const d: TripDiscounts = { stackingMode: discountStackingMode };
+        if (earlyBirdEnabled) {
+          d.earlyBird = {
+            enabled: true,
+            type: earlyBirdType,
+            value: Number(earlyBirdValue) || 0,
+            validUntil: earlyBirdValidUntil.trim(),
+            ...(earlyBirdLabel.trim() ? { label: earlyBirdLabel.trim() } : {})
+          };
+        }
+        if (groupDiscountEnabled) {
+          d.group = {
+            enabled: true,
+            minParticipants: Math.max(2, Math.floor(Number(groupMinParticipants) || 2)),
+            type: groupDiscountType,
+            value: Number(groupDiscountValue) || 0,
+            ...(groupDiscountLabel.trim() ? { label: groupDiscountLabel.trim() } : {})
+          };
+        }
+        return d;
+      })(),
       status: finalStatus,
       createdAt: initialTrip?.createdAt || new Date().toISOString(),
       updatedAt: new Date().toISOString()
@@ -957,6 +1019,17 @@ export const TripFormModal: React.FC<TripFormModalProps> = ({
     badge,
     totalSeatsInput,
     registrationOpen,
+    earlyBirdEnabled,
+    earlyBirdType,
+    earlyBirdValue,
+    earlyBirdValidUntil,
+    earlyBirdLabel,
+    groupDiscountEnabled,
+    groupMinParticipants,
+    groupDiscountType,
+    groupDiscountValue,
+    groupDiscountLabel,
+    discountStackingMode,
     description,
     customFields,
     whatsappGroupLink,
@@ -1357,6 +1430,271 @@ export const TripFormModal: React.FC<TripFormModalProps> = ({
                       </label>
                     </div>
                   </div>
+                </div>
+
+                {/* Discounts & Offers Configuration */}
+                <div className="bg-slate-50/70 p-5 rounded-2xl border border-slate-100 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center space-x-2">
+                        <Tag className="w-4 h-4 text-emerald-700" />
+                        <span>3. Discounts &amp; Offers (Optional)</span>
+                      </h4>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        Configure Early Bird or Group Discounts. Applied automatically on checkout and verified server-side.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {/* Early Bird Discount Card */}
+                    <div
+                      className={`p-4 rounded-xl border transition-colors space-y-3 ${
+                        earlyBirdEnabled
+                          ? 'bg-white border-emerald-300 shadow-xs'
+                          : 'bg-white/60 border-slate-200'
+                      }`}
+                    >
+                      <label className="flex items-center justify-between cursor-pointer">
+                        <div className="flex items-center space-x-2.5">
+                          <input
+                            type="checkbox"
+                            checked={earlyBirdEnabled}
+                            onChange={(e) => setEarlyBirdEnabled(e.target.checked)}
+                            className="w-4 h-4 rounded border-slate-300 text-emerald-700"
+                          />
+                          <div>
+                            <span className="text-xs font-bold text-slate-900 block">
+                              Early Bird Discount
+                            </span>
+                            <span className="text-[11px] text-slate-500">
+                              Discount for travelers registering before a cutoff date
+                            </span>
+                          </div>
+                        </div>
+                      </label>
+
+                      {earlyBirdEnabled && (
+                        <div className="space-y-3 pt-2 border-t border-slate-100">
+                          <div className="grid grid-cols-2 gap-2.5">
+                            <div>
+                              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                Discount Type
+                              </label>
+                              <select
+                                value={earlyBirdType}
+                                onChange={(e) =>
+                                  setEarlyBirdType(e.target.value as DiscountValueType)
+                                }
+                                className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-semibold bg-white"
+                              >
+                                <option value="fixed">Fixed PKR Off</option>
+                                <option value="percentage">Percentage (%)</option>
+                              </select>
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                {earlyBirdType === 'percentage' ? 'Percent Off (%)' : 'Amount Off (PKR)'}
+                              </label>
+                              <input
+                                type="number"
+                                min={0}
+                                max={earlyBirdType === 'percentage' ? 100 : undefined}
+                                value={earlyBirdValue}
+                                onChange={(e) => setEarlyBirdValue(Number(e.target.value))}
+                                className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-semibold bg-white"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            <div>
+                              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                Valid Until (Inclusive, PKT) *
+                              </label>
+                              <input
+                                type="date"
+                                value={earlyBirdValidUntil}
+                                onChange={(e) => setEarlyBirdValidUntil(e.target.value)}
+                                className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs bg-white"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                Offer Label (Optional)
+                              </label>
+                              <input
+                                type="text"
+                                value={earlyBirdLabel}
+                                onChange={(e) => setEarlyBirdLabel(e.target.value)}
+                                placeholder="e.g. Early Bird Offer"
+                                className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs bg-white"
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Group Discount Card */}
+                    <div
+                      className={`p-4 rounded-xl border transition-colors space-y-3 ${
+                        groupDiscountEnabled
+                          ? 'bg-white border-emerald-300 shadow-xs'
+                          : 'bg-white/60 border-slate-200'
+                      }`}
+                    >
+                      <label className="flex items-center justify-between cursor-pointer">
+                        <div className="flex items-center space-x-2.5">
+                          <input
+                            type="checkbox"
+                            checked={groupDiscountEnabled}
+                            onChange={(e) => setGroupDiscountEnabled(e.target.checked)}
+                            className="w-4 h-4 rounded border-slate-300 text-emerald-700"
+                          />
+                          <div>
+                            <span className="text-xs font-bold text-slate-900 flex items-center space-x-1">
+                              <span>Group Discount</span>
+                              <Users className="w-3.5 h-3.5 text-slate-500" />
+                            </span>
+                            <span className="text-[11px] text-slate-500">
+                              Discount per person when booking multiple seats together
+                            </span>
+                          </div>
+                        </div>
+                      </label>
+
+                      {groupDiscountEnabled && (
+                        <div className="space-y-3 pt-2 border-t border-slate-100">
+                          <div className="grid grid-cols-3 gap-2">
+                            <div>
+                              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                Min Travelers
+                              </label>
+                              <input
+                                type="number"
+                                min={2}
+                                max={12}
+                                value={groupMinParticipants}
+                                onChange={(e) => setGroupMinParticipants(Number(e.target.value))}
+                                className="w-full px-2.5 py-2 rounded-lg border border-slate-200 text-xs font-semibold bg-white"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                Type
+                              </label>
+                              <select
+                                value={groupDiscountType}
+                                onChange={(e) =>
+                                  setGroupDiscountType(e.target.value as DiscountValueType)
+                                }
+                                className="w-full px-2.5 py-2 rounded-lg border border-slate-200 text-xs font-semibold bg-white"
+                              >
+                                <option value="fixed">PKR Off</option>
+                                <option value="percentage">% Off</option>
+                              </select>
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                Value
+                              </label>
+                              <input
+                                type="number"
+                                min={0}
+                                max={groupDiscountType === 'percentage' ? 100 : undefined}
+                                value={groupDiscountValue}
+                                onChange={(e) => setGroupDiscountValue(Number(e.target.value))}
+                                className="w-full px-2.5 py-2 rounded-lg border border-slate-200 text-xs font-semibold bg-white"
+                              />
+                            </div>
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                              Offer Label (Optional)
+                            </label>
+                            <input
+                              type="text"
+                              value={groupDiscountLabel}
+                              onChange={(e) => setGroupDiscountLabel(e.target.value)}
+                              placeholder={`e.g. Group Discount (${Math.max(2, groupMinParticipants)}+ travelers)`}
+                              className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs bg-white"
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Stacking Rule & Live Price Preview */}
+                  {(earlyBirdEnabled || groupDiscountEnabled) && (
+                    <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="text-xs text-emerald-950 space-y-1">
+                        <div className="font-bold">Live Effective Per-Person Price Preview</div>
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
+                          <span>
+                            Standard: <strong>PKR {(Number(pricePerPerson) || 0).toLocaleString()}</strong>
+                          </span>
+                          {earlyBirdEnabled && (
+                            <span>
+                              · Early Bird:{' '}
+                              <strong>
+                                PKR{' '}
+                                {calculateTripPricing(pricePerPerson, 1, {
+                                  earlyBird: {
+                                    enabled: true,
+                                    type: earlyBirdType,
+                                    value: Number(earlyBirdValue) || 0,
+                                    validUntil: ''
+                                  }
+                                }).finalPricePerPerson.toLocaleString()}
+                              </strong>{' '}
+                              ({formatDiscountValue(earlyBirdType, earlyBirdValue)})
+                            </span>
+                          )}
+                          {groupDiscountEnabled && (
+                            <span>
+                              · Group ({Math.max(2, Math.floor(groupMinParticipants || 2))}+):{' '}
+                              <strong>
+                                PKR{' '}
+                                {calculateTripPricing(
+                                  pricePerPerson,
+                                  Math.max(2, Math.floor(groupMinParticipants || 2)),
+                                  {
+                                    group: {
+                                      enabled: true,
+                                      minParticipants: Math.max(2, Math.floor(groupMinParticipants || 2)),
+                                      type: groupDiscountType,
+                                      value: Number(groupDiscountValue) || 0
+                                    }
+                                  }
+                                ).finalPricePerPerson.toLocaleString()}
+                              </strong>
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      {earlyBirdEnabled && groupDiscountEnabled && (
+                        <div className="shrink-0">
+                          <label className="block text-[10px] font-bold uppercase tracking-wider text-emerald-900 mb-1">
+                            When Both Qualify
+                          </label>
+                          <select
+                            value={discountStackingMode}
+                            onChange={(e) =>
+                              setDiscountStackingMode(e.target.value as DiscountStackingMode)
+                            }
+                            className="px-3 py-1.5 rounded-lg border border-emerald-300 bg-white text-xs font-semibold text-slate-900"
+                          >
+                            <option value="best">Apply Best Single Discount</option>
+                            <option value="stack">Stack Both Discounts</option>
+                          </select>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
 

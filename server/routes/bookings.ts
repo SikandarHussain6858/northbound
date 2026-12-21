@@ -18,6 +18,7 @@ import type {
   PolicyAcknowledgement
 } from '../../src/types/booking.js';
 import type { Trip, TripCustomField } from '../../src/types/trip.js';
+import { calculateTripPricing } from '../../src/types/pricing.js';
 import {
   getLatestPublishedFormVersion,
   getLiveTripById,
@@ -400,7 +401,13 @@ export function createPublicBookingsRouter(db: AppDatabase): Router {
           paymentReceiptUrl = `/api/admin/uploads/receipts/${receiptFilename}`;
         }
 
-        const totalBookingAmount = trip.pricePerPerson * numberOfParticipants;
+        const pricingBreakdown = calculateTripPricing(
+          trip.pricePerPerson,
+          numberOfParticipants,
+          trip.discounts,
+          new Date(now)
+        );
+        const totalBookingAmount = pricingBreakdown.finalTotal;
         const formattedAmount = `PKR ${totalBookingAmount.toLocaleString('en-US')}`;
 
         const participants = [
@@ -435,8 +442,8 @@ export function createPublicBookingsRouter(db: AppDatabase): Router {
             form_version_id, form_version_number, form_snapshot_json,
             policy_acknowledgements_json, uploaded_files_json,
             payment_receipt_url, payment_reference, idempotency_key,
-            created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            pricing_breakdown_json, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `,
           bookingId,
           bookingReference,
@@ -461,9 +468,17 @@ export function createPublicBookingsRouter(db: AppDatabase): Router {
           paymentReceiptUrl,
           paymentReference || null,
           idempotencyKey || null,
+          JSON.stringify(pricingBreakdown),
           now,
           now
         );
+
+        const discountAuditSuffix =
+          pricingBreakdown.totalDiscount > 0
+            ? ` · Discounts: ${pricingBreakdown.appliedDiscounts
+                .map((d) => d.label)
+                .join(' + ')} (-PKR ${pricingBreakdown.totalDiscount.toLocaleString('en-US')})`
+            : '';
 
         await tx.run(
           `
@@ -474,7 +489,7 @@ export function createPublicBookingsRouter(db: AppDatabase): Router {
           now,
           'Reservation Placed Online',
           'Customer',
-          `Registration submitted via Form v${formVersionNumber} for ${numberOfParticipants} participant(s)`
+          `Registration submitted via Form v${formVersionNumber} for ${numberOfParticipants} participant(s)${discountAuditSuffix}`
         );
 
         if (paymentReceiptUrl) {
@@ -1371,7 +1386,13 @@ export function createAdminBookingsRouter(db: AppDatabase): Router {
         const unitPrice =
           trip?.pricePerPerson ??
           Math.round(existing.total_booking_amount / Math.max(1, existing.number_of_participants));
-        const totalBookingAmount = unitPrice * numberOfParticipants;
+        const pricingBreakdown = calculateTripPricing(
+          unitPrice,
+          numberOfParticipants,
+          trip?.discounts,
+          new Date(existing.booking_date || Date.now())
+        );
+        const totalBookingAmount = pricingBreakdown.finalTotal;
         const formattedAmount = `PKR ${totalBookingAmount.toLocaleString('en-US')}`;
 
         const participants = [
@@ -1425,6 +1446,7 @@ export function createAdminBookingsRouter(db: AppDatabase): Router {
               special_requests = ?,
               payment_reference = ?,
               custom_answers_json = ?,
+              pricing_breakdown_json = ?,
               updated_at = ?
           WHERE id = ?
         `,
@@ -1438,6 +1460,7 @@ export function createAdminBookingsRouter(db: AppDatabase): Router {
           specialRequests,
           paymentReference,
           JSON.stringify(nextCustomAnswers),
+          JSON.stringify(pricingBreakdown),
           now,
           existing.id
         );

@@ -1,4 +1,4 @@
-import type { TripCustomField, TripPolicy } from './trip';
+import type { DiscountValueType, TripCustomField, TripPolicy } from './trip';
 
 export type BookingStatus = 'Pending' | 'Confirmed' | 'Rejected' | 'Cancelled';
 export type PaymentStatus = 'Paid' | 'Unpaid';
@@ -83,6 +83,25 @@ export interface BookingFormSnapshot {
   paymentInstructions?: string;
 }
 
+export interface AppliedDiscountItem {
+  kind: 'early_bird' | 'group';
+  label: string;
+  type: DiscountValueType;
+  value: number;
+  savingsPerPerson: number;
+  totalSavings: number;
+}
+
+export interface BookingPricingBreakdown {
+  basePricePerPerson: number;
+  participants: number;
+  subtotal: number;
+  appliedDiscounts: AppliedDiscountItem[];
+  totalDiscount: number;
+  finalPricePerPerson: number;
+  finalTotal: number;
+}
+
 export interface Booking {
   id: string;
   bookingReference: string;       // e.g., "NB-2026-8812"
@@ -95,6 +114,7 @@ export interface Booking {
   participants: Participant[];
   totalBookingAmount: number;
   formattedAmount: string;        // e.g., "PKR 178,000"
+  pricingBreakdown?: BookingPricingBreakdown;
   bookingDate: string;            // ISO date string
   bookingStatus: BookingStatus;   // Pending | Confirmed | Rejected | Cancelled
   payment: PaymentDetails;
@@ -128,6 +148,7 @@ export type ExcelCoreColumnId =
   | 'email'
   | 'participants'
   | 'total_amount'
+  | 'discount_applied'
   | 'payment_status'
   | 'payment_ref'
   | 'receipt_uploaded'
@@ -151,6 +172,7 @@ export const EXCEL_CORE_COLUMNS: ReadonlyArray<{
   { id: 'email', label: 'Email', essential: false },
   { id: 'participants', label: 'Participants', essential: true },
   { id: 'total_amount', label: 'Total Amount (PKR)', essential: false },
+  { id: 'discount_applied', label: 'Discount Applied', essential: false },
   { id: 'payment_status', label: 'Payment Status', essential: false },
   { id: 'payment_ref', label: 'Payment Ref', essential: false, isText: true },
   { id: 'receipt_uploaded', label: 'Receipt Uploaded', essential: false },
