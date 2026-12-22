@@ -15,19 +15,15 @@ import {
   Download,
   ExternalLink,
   Users,
-  Tag
+  Tag,
+  Check
 } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
-import {
-  api,
-  notifyTripsRefresh,
-  type CreateBookingParticipantPayload,
-  type FileUploadPayload
-} from '../services/api';
+import { api, notifyTripsRefresh, type CreateBookingParticipantPayload, type FileUploadPayload } from '../services/api';
 import { fileToOptimizedDataUrl } from '../utils/imageUtils';
 import { Booking, CustomAnswer } from '../types/booking';
 import { Trip, TripCustomField } from '../types/trip';
-import { calculateTripPricing, formatDiscountValue } from '../types/pricing';
+import { calculateTripPricing, formatDiscountValue, isEarlyBirdActive } from '../types/pricing';
 
 interface GuestTravelerDraft {
   name: string;
@@ -187,6 +183,11 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
   if (!isOpen || !trip || !activeTrip) return null;
 
   const pricePerPerson = activeTrip.pricePerPerson || 0;
+  const earlyBirdActive = isEarlyBirdActive(activeTrip.discounts?.earlyBird);
+  const earlyBirdPerPerson = earlyBirdActive
+    ? calculateTripPricing(pricePerPerson, 1, { earlyBird: activeTrip.discounts?.earlyBird })
+        .finalPricePerPerson
+    : pricePerPerson;
   const pricingBreakdown = calculateTripPricing(
     pricePerPerson,
     safeParticipants,
@@ -555,10 +556,11 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
 
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 md:p-6 bg-black/60 backdrop-blur-sm overflow-hidden font-poppins">
-      <div className="relative w-full max-w-xl max-h-[calc(100dvh-1rem)] sm:max-h-[calc(100dvh-2rem)] md:max-h-[92dvh] bg-white rounded-2xl sm:rounded-3xl p-5 sm:p-7 shadow-2xl border border-slate-100 overflow-y-auto overscroll-contain">
+      <div className="relative w-full max-w-2xl max-h-[calc(100dvh-1rem)] sm:max-h-[calc(100dvh-2rem)] md:max-h-[92dvh] bg-white rounded-2xl sm:rounded-3xl p-6 sm:p-8 shadow-2xl border border-slate-100 overflow-y-auto overscroll-contain">
         <button
           onClick={handleClose}
-          className="absolute top-5 right-5 text-slate-400 hover:text-slate-700 text-lg transition-colors p-1"
+          aria-label="Close registration form"
+          className="absolute top-5 right-5 w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 text-base transition-colors"
         >
           ✕
         </button>
@@ -665,9 +667,9 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
               </p>
             </div>
 
-            {/* Selected Trip Snapshot */}
-            <div className="bg-slate-50 p-4 rounded-2xl border border-slate-100 mb-5 flex items-center space-x-3.5">
-              <div className="w-14 h-14 rounded-xl bg-slate-200/70 overflow-hidden flex items-center justify-center flex-shrink-0">
+            {/* Selected Trip Snapshot — Flat Editorial Strip */}
+            <div className="py-4 border-y border-slate-100 mb-6 flex items-center gap-4">
+              <div className="w-14 h-14 rounded-xl bg-slate-100 overflow-hidden flex items-center justify-center flex-shrink-0">
                 {activeTrip.image && (
                   <img
                     src={activeTrip.image}
@@ -680,10 +682,10 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
                 )}
               </div>
               <div className="flex-1 min-w-0">
-                <h4 className="font-bold text-sm text-[#0F162A] truncate">
+                <h4 className="font-volkhov font-bold text-base text-[#0F162A] truncate">
                   {activeTrip.title}
                 </h4>
-                <div className="flex items-center space-x-2 text-xs text-slate-500 mt-0.5">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 mt-0.5">
                   <span>{activeTrip.dates}</span>
                   <span>·</span>
                   <span
@@ -700,9 +702,23 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
                       : 'Open Registration'}
                   </span>
                 </div>
-                <div className="font-volkhov font-bold text-sm text-[#0F162A] mt-0.5">
-                  {activeTrip.formattedPrice || `PKR ${pricePerPerson.toLocaleString()}`} / person
-                </div>
+              </div>
+              <div className="text-right shrink-0">
+                {earlyBirdActive && earlyBirdPerPerson < pricePerPerson ? (
+                  <>
+                    <span className="text-[11px] text-slate-400 line-through block leading-none">
+                      PKR {pricePerPerson.toLocaleString()}
+                    </span>
+                    <span className="font-volkhov font-bold text-base sm:text-lg text-emerald-700">
+                      PKR {earlyBirdPerPerson.toLocaleString()}
+                    </span>
+                  </>
+                ) : (
+                  <span className="font-volkhov font-bold text-base sm:text-lg text-[#0F162A]">
+                    {activeTrip.formattedPrice || `PKR ${pricePerPerson.toLocaleString()}`}
+                  </span>
+                )}
+                <span className="text-[10px] text-slate-400 block">per person</span>
               </div>
             </div>
 
@@ -738,81 +754,87 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
               </div>
             )}
 
-            <form onSubmit={handleSubmit} className="space-y-4 text-xs sm:text-sm">
-              {safeParticipants > 1 && (
-                <div className="flex items-center justify-between px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold">
-                  <span>Traveler 1 — Lead / Primary Contact</span>
-                  <span className="text-[11px] font-normal text-slate-300">
-                    Receives confirmation &amp; boarding pass
+            <form onSubmit={handleSubmit} className="space-y-6 text-xs sm:text-sm">
+              {/* Lead Traveler Contact */}
+              <div className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold uppercase tracking-widest text-slate-400">
+                    {safeParticipants > 1 ? 'Traveler 1 — Lead Contact' : 'Your Contact Details'}
                   </span>
+                  {safeParticipants > 1 && (
+                    <span className="text-[11px] text-slate-400">
+                      Receives confirmation &amp; boarding pass
+                    </span>
+                  )}
                 </div>
-              )}
 
-              <div>
-                <label className="block text-xs font-semibold text-[#0F162A] mb-1 uppercase tracking-wider">
-                  Full Name *
-                </label>
-                <div className="relative">
-                  <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    required
-                    value={customerName}
-                    onChange={(e) => setCustomerName(e.target.value)}
-                    placeholder="e.g. Ayesha Siddiqui"
-                    className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-[#0F162A]/40"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-[#0F162A] mb-1 uppercase tracking-wider">
-                    Phone / WhatsApp *
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                    Full Name <span className="text-rose-500">*</span>
                   </label>
                   <div className="relative">
-                    <Phone className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                     <input
-                      type="tel"
+                      type="text"
                       required
-                      value={phoneNumber}
-                      onChange={(e) => setPhoneNumber(e.target.value)}
-                      placeholder="+92 300 1234567"
-                      className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-[#0F162A]/40"
+                      value={customerName}
+                      onChange={(e) => setCustomerName(e.target.value)}
+                      placeholder="e.g. Ayesha Siddiqui"
+                      className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 bg-slate-50/50 focus:bg-white text-xs sm:text-sm focus:outline-none focus:border-[#0F162A] focus:ring-2 focus:ring-[#0F162A]/10 transition-colors"
                     />
                   </div>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-[#0F162A] mb-1 uppercase tracking-wider">
-                    Email Address *
-                  </label>
-                  <div className="relative">
-                    <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="email"
-                      required
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="you@domain.com"
-                      className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-[#0F162A]/40"
-                    />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                      Phone / WhatsApp <span className="text-rose-500">*</span>
+                    </label>
+                    <div className="relative">
+                      <Phone className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="tel"
+                        required
+                        value={phoneNumber}
+                        onChange={(e) => setPhoneNumber(e.target.value)}
+                        placeholder="+92 300 1234567"
+                        className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 bg-slate-50/50 focus:bg-white text-xs sm:text-sm focus:outline-none focus:border-[#0F162A] focus:ring-2 focus:ring-[#0F162A]/10 transition-colors"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                      Email Address <span className="text-rose-500">*</span>
+                    </label>
+                    <div className="relative">
+                      <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="email"
+                        required
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        placeholder="you@domain.com"
+                        className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 bg-slate-50/50 focus:bg-white text-xs sm:text-sm focus:outline-none focus:border-[#0F162A] focus:ring-2 focus:ring-[#0F162A]/10 transition-colors"
+                      />
+                    </div>
                   </div>
                 </div>
               </div>
 
-              <div className="bg-slate-50 p-4 rounded-xl border border-slate-200/80 space-y-2.5">
+              {/* Travelers & Pricing Summary — Clean Hairline Section */}
+              <div className="pt-5 border-t border-slate-100 space-y-3">
                 <div className="flex items-center justify-between gap-3">
                   <div>
-                    <span className="text-xs font-semibold text-[#0F162A] uppercase tracking-wider flex items-center space-x-1.5">
-                      <Users className="w-3.5 h-3.5 text-slate-600" />
+                    <span className="text-xs font-bold text-[#0F162A] flex items-center space-x-1.5">
+                      <Users className="w-3.5 h-3.5 text-slate-500" />
                       <span>Number of Travelers</span>
                     </span>
                     <span className="text-[11px] text-slate-500">
                       PKR {pricePerPerson.toLocaleString()} per person
                     </span>
                   </div>
-                  <div className="inline-flex items-center rounded-xl border border-slate-200 bg-white overflow-hidden">
+                  <div className="inline-flex items-center rounded-full border border-slate-200 bg-white overflow-hidden shadow-2xs">
                     <button
                       type="button"
                       onClick={() => setNumberOfParticipants((prev) => Math.max(1, prev - 1))}
@@ -840,18 +862,18 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
                 </div>
 
                 {groupOffer && safeParticipants < groupOffer.minParticipants && (
-                  <div className="px-3 py-2 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-800 text-[11px] font-medium flex items-center space-x-1.5">
+                  <p className="text-xs text-indigo-700 flex items-center space-x-1.5">
                     <Tag className="w-3.5 h-3.5 shrink-0 text-indigo-600" />
                     <span>
                       Add {groupOffer.minParticipants - safeParticipants} more traveler
                       {groupOffer.minParticipants - safeParticipants === 1 ? '' : 's'} to unlock{' '}
                       <strong>{groupOffer.label || `Group ${groupOffer.minParticipants}+`}</strong> (
-                      {formatDiscountValue(groupOffer.type, groupOffer.value)}/person)!
+                      {formatDiscountValue(groupOffer.type, groupOffer.value)}/person).
                     </span>
-                  </div>
+                  </p>
                 )}
 
-                <div className="pt-2 border-t border-slate-200/80 space-y-1 text-xs">
+                <div className="pt-3 border-t border-dashed border-slate-200 space-y-1.5 text-xs">
                   {pricingBreakdown.totalDiscount > 0 && (
                     <>
                       <div className="flex items-center justify-between text-slate-500">
@@ -872,10 +894,10 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
                     </>
                   )}
                   <div className="flex items-center justify-between pt-1">
-                    <span className="text-xs font-semibold text-slate-700 uppercase tracking-wider">
+                    <span className="text-xs font-bold text-slate-700 uppercase tracking-wider">
                       Total Payable
                     </span>
-                    <span className="font-volkhov font-bold text-sm sm:text-base text-[#0F162A]">
+                    <span className="font-volkhov font-bold text-base sm:text-lg text-[#0F162A]">
                       PKR {pricingBreakdown.finalTotal.toLocaleString()}
                     </span>
                   </div>
@@ -894,11 +916,11 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
                   onSelectFile: (fieldId: string, file?: File) => Promise<void>,
                   onRemoveFile: (fieldId: string) => void
                 ) => (
-                  <div className="space-y-3.5">
+                  <div className="space-y-4">
                     {fieldsList.map((field) => (
-                      <div key={`${travelerIdx}-${field.id}`} className="space-y-1">
+                      <div key={`${travelerIdx}-${field.id}`} className="space-y-1.5">
                         {field.type !== 'checkbox' && (
-                          <label className="block text-xs font-semibold text-slate-800">
+                          <label className="block text-xs font-semibold text-slate-700">
                             {field.label} {field.required && <span className="text-rose-500">*</span>}
                           </label>
                         )}
@@ -913,7 +935,7 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
                             value={(answersMap[field.id] as string) || ''}
                             onChange={(e) => onAnswer(field.id, e.target.value)}
                             placeholder={field.placeholder || 'Your answer'}
-                            className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#0F162A]/40"
+                            className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/50 focus:bg-white text-xs sm:text-sm focus:outline-none focus:border-[#0F162A] focus:ring-2 focus:ring-[#0F162A]/10 transition-colors"
                           />
                         )}
 
@@ -924,7 +946,7 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
                             value={(answersMap[field.id] as string) || ''}
                             onChange={(e) => onAnswer(field.id, e.target.value)}
                             placeholder={field.placeholder || 'Your answer'}
-                            className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#0F162A]/40"
+                            className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/50 focus:bg-white text-xs sm:text-sm focus:outline-none focus:border-[#0F162A] focus:ring-2 focus:ring-[#0F162A]/10 transition-colors"
                           />
                         )}
 
@@ -935,7 +957,7 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
                             value={(answersMap[field.id] as number) ?? ''}
                             onChange={(e) => onAnswer(field.id, Number(e.target.value))}
                             placeholder={field.placeholder || '0'}
-                            className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#0F162A]/40"
+                            className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/50 focus:bg-white text-xs sm:text-sm focus:outline-none focus:border-[#0F162A] focus:ring-2 focus:ring-[#0F162A]/10 transition-colors"
                           />
                         )}
 
@@ -945,7 +967,7 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
                             required={field.required}
                             value={(answersMap[field.id] as string) || ''}
                             onChange={(e) => onAnswer(field.id, e.target.value)}
-                            className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#0F162A]/40"
+                            className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/50 focus:bg-white text-xs sm:text-sm focus:outline-none focus:border-[#0F162A] focus:ring-2 focus:ring-[#0F162A]/10 transition-colors"
                           />
                         )}
 
@@ -954,7 +976,7 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
                             required={field.required}
                             value={(answersMap[field.id] as string) || ''}
                             onChange={(e) => onAnswer(field.id, e.target.value)}
-                            className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs sm:text-sm font-medium bg-white focus:outline-none focus:ring-2 focus:ring-[#0F162A]/40"
+                            className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/50 focus:bg-white text-xs sm:text-sm font-medium focus:outline-none focus:border-[#0F162A] focus:ring-2 focus:ring-[#0F162A]/10 transition-colors"
                           >
                             <option value="">Select an option...</option>
                             {field.options?.map((opt, i) => (
@@ -966,36 +988,25 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
                         )}
 
                         {field.type === 'multiple_choice' && (
-                          <div className="space-y-1.5 pt-1">
-                            {field.options?.map((opt, i) => (
-                              <label key={i} className="flex items-center space-x-2 text-xs text-slate-800 cursor-pointer">
-                                <input
-                                  type="radio"
-                                  name={`mc-${travelerIdx}-${field.id}`}
-                                  required={field.required}
-                                  checked={answersMap[field.id] === opt}
-                                  onChange={() => onAnswer(field.id, opt)}
-                                  className="w-3.5 h-3.5 text-slate-900"
-                                />
-                                <span>{opt}</span>
-                              </label>
-                            ))}
-                          </div>
-                        )}
-
-                        {field.type === 'checkboxes' && (
-                          <div className="space-y-1.5 pt-1">
+                          <div className="flex flex-wrap gap-2 pt-0.5">
                             {field.options?.map((opt, i) => {
-                              const selected = Array.isArray(answersMap[field.id])
-                                ? (answersMap[field.id] as string[]).includes(opt)
-                                : false;
+                              const isSelected = answersMap[field.id] === opt;
                               return (
-                                <label key={i} className="flex items-center space-x-2 text-xs text-slate-800 cursor-pointer">
+                                <label
+                                  key={i}
+                                  className={`inline-flex items-center px-3.5 py-2 rounded-xl border text-xs font-medium cursor-pointer transition-all select-none ${
+                                    isSelected
+                                      ? 'bg-[#0F162A] text-white border-[#0F162A] shadow-xs'
+                                      : 'bg-white text-slate-700 border-slate-200 hover:border-slate-400'
+                                  }`}
+                                >
                                   <input
-                                    type="checkbox"
-                                    checked={selected}
-                                    onChange={() => onToggleMulti(field.id, opt)}
-                                    className="w-3.5 h-3.5 rounded border-slate-300 text-slate-900"
+                                    type="radio"
+                                    name={`mc-${travelerIdx}-${field.id}`}
+                                    required={field.required}
+                                    checked={isSelected}
+                                    onChange={() => onAnswer(field.id, opt)}
+                                    className="sr-only"
                                   />
                                   <span>{opt}</span>
                                 </label>
@@ -1004,10 +1015,39 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
                           </div>
                         )}
 
+                        {field.type === 'checkboxes' && (
+                          <div className="flex flex-wrap gap-2 pt-0.5">
+                            {field.options?.map((opt, i) => {
+                              const selected = Array.isArray(answersMap[field.id])
+                                ? (answersMap[field.id] as string[]).includes(opt)
+                                : false;
+                              return (
+                                <label
+                                  key={i}
+                                  className={`inline-flex items-center space-x-1.5 px-3.5 py-2 rounded-xl border text-xs font-medium cursor-pointer transition-all select-none ${
+                                    selected
+                                      ? 'bg-[#0F162A] text-white border-[#0F162A] shadow-xs'
+                                      : 'bg-white text-slate-700 border-slate-200 hover:border-slate-400'
+                                  }`}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={selected}
+                                    onChange={() => onToggleMulti(field.id, opt)}
+                                    className="sr-only"
+                                  />
+                                  {selected && <Check className="w-3 h-3" strokeWidth={3} />}
+                                  <span>{opt}</span>
+                                </label>
+                              );
+                            })}
+                          </div>
+                        )}
+
                         {field.type === 'file_upload' && (
-                          <div className="pt-1">
+                          <div className="pt-0.5">
                             {uploadsMap[field.id] ? (
-                              <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-white border border-emerald-200 text-xs">
+                              <div className="flex items-center justify-between px-3.5 py-2.5 rounded-xl border border-emerald-200 bg-emerald-50/40 text-xs">
                                 <span className="flex items-center space-x-1.5 text-emerald-800 font-medium truncate">
                                   <FileText className="w-3.5 h-3.5 shrink-0" />
                                   <span className="truncate">{uploadsMap[field.id].fileName}</span>
@@ -1021,26 +1061,33 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
                                 </button>
                               </div>
                             ) : (
-                              <input
-                                type="file"
-                                accept="image/jpeg,image/png,image/webp,application/pdf"
-                                onChange={(e) => void onSelectFile(field.id, e.target.files?.[0])}
-                                className="block w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-slate-900 file:text-white hover:file:bg-slate-800 cursor-pointer"
-                              />
+                              <label className="flex items-center justify-between px-3.5 py-2.5 rounded-xl border border-dashed border-slate-300 hover:border-slate-500 hover:bg-slate-50/60 text-xs text-slate-600 cursor-pointer transition-colors">
+                                <span className="inline-flex items-center space-x-2">
+                                  <Upload className="w-3.5 h-3.5 text-slate-500" />
+                                  <span>Choose file (JPG, PNG, WEBP, or PDF)</span>
+                                </span>
+                                <span className="text-[11px] font-semibold text-[#0F162A]">Browse</span>
+                                <input
+                                  type="file"
+                                  accept="image/jpeg,image/png,image/webp,application/pdf"
+                                  onChange={(e) => void onSelectFile(field.id, e.target.files?.[0])}
+                                  className="sr-only"
+                                />
+                              </label>
                             )}
                           </div>
                         )}
 
                         {field.type === 'checkbox' && (
-                          <label className="flex items-start space-x-2.5 cursor-pointer pt-1">
+                          <label className="flex items-start space-x-2.5 cursor-pointer pt-0.5">
                             <input
                               type="checkbox"
                               required={field.required}
                               checked={Boolean(answersMap[field.id])}
                               onChange={(e) => onAnswer(field.id, e.target.checked)}
-                              className="w-4 h-4 mt-0.5 rounded border-slate-300 text-slate-900"
+                              className="w-4 h-4 mt-0.5 rounded border-slate-300 text-[#0F162A]"
                             />
-                            <span className="text-xs text-slate-800 leading-snug">
+                            <span className="text-xs text-slate-700 leading-snug">
                               {field.label} {field.required && <span className="text-rose-500 font-bold">*</span>}
                             </span>
                           </label>
@@ -1052,14 +1099,14 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
 
                 return (
                   <>
-                    <div className="bg-slate-50/80 p-4 rounded-2xl border border-slate-200/80 space-y-3.5">
-                      <div className="flex items-center justify-between pb-1 border-b border-slate-200">
-                        <h4 className="text-xs font-bold text-[#0F162A] uppercase tracking-wider">
+                    <div className="pt-5 border-t border-slate-100 space-y-4">
+                      <div className="flex items-center justify-between">
+                        <h4 className="text-[11px] font-bold text-slate-400 uppercase tracking-widest">
                           {safeParticipants > 1
-                            ? 'Traveler 1 — Registration Questionnaire'
-                            : 'Registration Questionnaire'}
+                            ? 'Traveler 1 — Registration Details'
+                            : 'Traveler Details'}
                         </h4>
-                        <span className="text-[10px] font-mono text-slate-500">
+                        <span className="text-[10px] font-mono text-slate-400">
                           Form v{activeTrip.activeFormVersionNumber ?? 1}
                         </span>
                       </div>
@@ -1085,21 +1132,21 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
                       guestTravelers.slice(0, safeParticipants - 1).map((guest, gIdx) => (
                         <div
                           key={`guest-traveler-${gIdx + 2}`}
-                          className="bg-slate-50/90 p-4 rounded-2xl border border-slate-200 space-y-3.5"
+                          className="pt-6 border-t border-slate-200/80 space-y-4"
                         >
-                          <div className="flex items-center justify-between pb-2 border-b border-slate-200">
-                            <h4 className="text-xs font-bold text-[#0F162A] uppercase tracking-wider">
-                              Traveler {gIdx + 2} Details
-                            </h4>
-                            <span className="text-[11px] text-slate-500 font-medium">
-                              Required for group registration
+                          <div className="flex items-center justify-between">
+                            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-slate-100 text-[#0F162A] text-[11px] font-bold uppercase tracking-wider">
+                              Traveler {gIdx + 2}
+                            </span>
+                            <span className="text-[11px] text-slate-400">
+                              Group member details
                             </span>
                           </div>
 
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                             <div className="sm:col-span-2">
-                              <label className="block text-xs font-semibold text-[#0F162A] mb-1 uppercase tracking-wider">
-                                Full Name *
+                              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                                Full Name <span className="text-rose-500">*</span>
                               </label>
                               <input
                                 type="text"
@@ -1107,13 +1154,13 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
                                 value={guest.name}
                                 onChange={(e) => updateGuestField(gIdx, 'name', e.target.value)}
                                 placeholder={`Traveler ${gIdx + 2} full name`}
-                                className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#0F162A]/40"
+                                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/50 focus:bg-white text-xs sm:text-sm focus:outline-none focus:border-[#0F162A] focus:ring-2 focus:ring-[#0F162A]/10 transition-colors"
                               />
                             </div>
 
                             <div>
-                              <label className="block text-xs font-semibold text-[#0F162A] mb-1 uppercase tracking-wider">
-                                Phone / WhatsApp *
+                              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                                Phone / WhatsApp <span className="text-rose-500">*</span>
                               </label>
                               <input
                                 type="tel"
@@ -1123,20 +1170,20 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
                                   updateGuestField(gIdx, 'phoneNumber', e.target.value)
                                 }
                                 placeholder="+92 300 1234567"
-                                className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#0F162A]/40"
+                                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/50 focus:bg-white text-xs sm:text-sm focus:outline-none focus:border-[#0F162A] focus:ring-2 focus:ring-[#0F162A]/10 transition-colors"
                               />
                             </div>
 
                             <div>
-                              <label className="block text-xs font-semibold text-[#0F162A] mb-1 uppercase tracking-wider">
-                                Email Address (Optional)
+                              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                                Email Address <span className="text-slate-400 font-normal">(Optional)</span>
                               </label>
                               <input
                                 type="email"
                                 value={guest.email}
                                 onChange={(e) => updateGuestField(gIdx, 'email', e.target.value)}
                                 placeholder="traveler@domain.com"
-                                className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#0F162A]/40"
+                                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/50 focus:bg-white text-xs sm:text-sm focus:outline-none focus:border-[#0F162A] focus:ring-2 focus:ring-[#0F162A]/10 transition-colors"
                               />
                             </div>
                           </div>
@@ -1163,15 +1210,15 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
                 guestTravelers.slice(0, safeParticipants - 1).map((guest, gIdx) => (
                   <div
                     key={`guest-only-${gIdx + 2}`}
-                    className="bg-slate-50/90 p-4 rounded-2xl border border-slate-200 space-y-3"
+                    className="pt-6 border-t border-slate-200/80 space-y-3.5"
                   >
-                    <h4 className="text-xs font-bold text-[#0F162A] uppercase tracking-wider pb-1 border-b border-slate-200">
-                      Traveler {gIdx + 2} Details
-                    </h4>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-slate-100 text-[#0F162A] text-[11px] font-bold uppercase tracking-wider">
+                      Traveler {gIdx + 2}
+                    </span>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                       <div className="sm:col-span-2">
-                        <label className="block text-xs font-semibold text-[#0F162A] mb-1 uppercase tracking-wider">
-                          Full Name *
+                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                          Full Name <span className="text-rose-500">*</span>
                         </label>
                         <input
                           type="text"
@@ -1179,12 +1226,12 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
                           value={guest.name}
                           onChange={(e) => updateGuestField(gIdx, 'name', e.target.value)}
                           placeholder={`Traveler ${gIdx + 2} full name`}
-                          className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#0F162A]/40"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/50 focus:bg-white text-xs sm:text-sm focus:outline-none focus:border-[#0F162A] focus:ring-2 focus:ring-[#0F162A]/10 transition-colors"
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-semibold text-[#0F162A] mb-1 uppercase tracking-wider">
-                          Phone / WhatsApp *
+                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                          Phone / WhatsApp <span className="text-rose-500">*</span>
                         </label>
                         <input
                           type="tel"
@@ -1192,19 +1239,19 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
                           value={guest.phoneNumber}
                           onChange={(e) => updateGuestField(gIdx, 'phoneNumber', e.target.value)}
                           placeholder="+92 300 1234567"
-                          className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#0F162A]/40"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/50 focus:bg-white text-xs sm:text-sm focus:outline-none focus:border-[#0F162A] focus:ring-2 focus:ring-[#0F162A]/10 transition-colors"
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-semibold text-[#0F162A] mb-1 uppercase tracking-wider">
-                          Email Address (Optional)
+                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                          Email Address <span className="text-slate-400 font-normal">(Optional)</span>
                         </label>
                         <input
                           type="email"
                           value={guest.email}
                           onChange={(e) => updateGuestField(gIdx, 'email', e.target.value)}
                           placeholder="traveler@domain.com"
-                          className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#0F162A]/40"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/50 focus:bg-white text-xs sm:text-sm focus:outline-none focus:border-[#0F162A] focus:ring-2 focus:ring-[#0F162A]/10 transition-colors"
                         />
                       </div>
                     </div>
@@ -1213,32 +1260,32 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
 
               {/* Payment Instructions & Optional/Required Receipt Upload */}
               {(activeTrip.paymentInstructions || receiptEnabled) && (
-                <div className="bg-slate-50/80 p-4 rounded-2xl border border-slate-200/80 space-y-3">
-                  <h4 className="text-xs font-bold text-[#0F162A] uppercase tracking-wider flex items-center space-x-1.5">
-                    <CreditCard className="w-4 h-4 text-slate-700" />
+                <div className="pt-5 border-t border-slate-100 space-y-3.5">
+                  <h4 className="text-[11px] font-bold text-slate-400 uppercase tracking-widest flex items-center space-x-1.5">
+                    <CreditCard className="w-3.5 h-3.5 text-slate-400" />
                     <span>Payment &amp; Receipt</span>
                   </h4>
 
                   {activeTrip.paymentInstructions && (
-                    <div className="p-3 rounded-xl bg-white border border-slate-200 text-xs text-slate-700 whitespace-pre-line">
+                    <div className="border-l-2 border-[#0F162A] bg-slate-50/70 pl-4 pr-4 py-3 rounded-r-xl text-xs text-slate-700 whitespace-pre-line leading-relaxed">
                       {activeTrip.paymentInstructions}
                     </div>
                   )}
 
                   {receiptEnabled && (
-                    <div className="space-y-2">
-                      <label className="block text-xs font-semibold text-slate-800">
-                        Upload Payment Receipt {receiptRequired ? <span className="text-rose-500">*</span> : '(Optional)'}
+                    <div className="space-y-2.5">
+                      <label className="block text-xs font-semibold text-slate-700">
+                        Payment Receipt {receiptRequired ? <span className="text-rose-500">*</span> : <span className="text-slate-400 font-normal">(Optional)</span>}
                       </label>
                       <input
                         type="text"
                         value={paymentRefInput}
                         onChange={(e) => setPaymentRefInput(e.target.value)}
                         placeholder="Transaction / IBFT Reference ID (optional)"
-                        className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/50 focus:bg-white text-xs sm:text-sm focus:outline-none focus:border-[#0F162A] focus:ring-2 focus:ring-[#0F162A]/10 transition-colors"
                       />
                       {initialReceiptFile ? (
-                        <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-white border border-emerald-200 text-xs">
+                        <div className="flex items-center justify-between px-3.5 py-2.5 rounded-xl border border-emerald-200 bg-emerald-50/40 text-xs">
                           <span className="flex items-center space-x-1.5 text-emerald-800 font-medium truncate">
                             <Upload className="w-3.5 h-3.5 shrink-0" />
                             <span className="truncate">{initialReceiptFile.fileName}</span>
@@ -1252,15 +1299,24 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
                           </button>
                         </div>
                       ) : (
-                        <input
-                          type="file"
-                          accept="image/jpeg,image/png,image/webp"
-                          onChange={(e) => void handleInitialReceiptSelect(e.target.files?.[0])}
-                          className="block w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-emerald-700 file:text-white hover:file:bg-emerald-800 cursor-pointer"
-                        />
+                        <label className="flex items-center justify-between px-4 py-3 rounded-xl border border-dashed border-slate-300 hover:border-emerald-600 hover:bg-emerald-50/30 text-xs text-slate-600 cursor-pointer transition-colors">
+                          <span className="inline-flex items-center space-x-2">
+                            <Upload className="w-4 h-4 text-emerald-700" />
+                            <span>Choose receipt image (JPG, PNG, WEBP)</span>
+                          </span>
+                          <span className="px-2.5 py-1 rounded-lg bg-emerald-700 text-white text-[11px] font-semibold">
+                            Upload
+                          </span>
+                          <input
+                            type="file"
+                            accept="image/jpeg,image/png,image/webp"
+                            onChange={(e) => void handleInitialReceiptSelect(e.target.files?.[0])}
+                            className="sr-only"
+                          />
+                        </label>
                       )}
-                      <p className="text-[11px] text-slate-500">
-                        Supported formats: JPG, PNG, WEBP (images only). Uploading a receipt does not automatically confirm your booking; our team verifies payments manually.
+                      <p className="text-[11px] text-slate-400">
+                        Supported formats: JPG, PNG, WEBP (images only). Payments are verified manually by our team.
                       </p>
                     </div>
                   )}
@@ -1269,13 +1325,13 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
 
               {/* Trip Policies & Compulsory Acknowledgements */}
               {activePolicies.length > 0 && (
-                <div className="bg-slate-50/80 p-4 rounded-2xl border border-slate-200/80 space-y-3">
-                  <h4 className="text-xs font-bold text-[#0F162A] uppercase tracking-wider flex items-center space-x-1.5">
-                    <ShieldCheck className="w-4 h-4 text-slate-700" />
+                <div className="pt-5 border-t border-slate-100 space-y-3.5">
+                  <h4 className="text-[11px] font-bold text-slate-400 uppercase tracking-widest flex items-center space-x-1.5">
+                    <ShieldCheck className="w-3.5 h-3.5 text-slate-400" />
                     <span>Trip Policies &amp; Acknowledgements</span>
                   </h4>
 
-                  <div className="space-y-2.5">
+                  <div className="space-y-3">
                     {activePolicies.map((pol) => {
                       const downloadUrl =
                         pol.pdfUrl && pol.pdfUrl.startsWith('/api/media/')
@@ -1289,15 +1345,15 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
                       const showCheckbox = pol.required || !pol.pdfUrl;
 
                       return (
-                        <div key={pol.id} className="p-3.5 rounded-xl bg-white border border-slate-200 space-y-2.5">
+                        <div key={pol.id} className="space-y-2.5">
                           {pol.pdfUrl ? (
-                            <div className="flex flex-wrap items-center justify-between gap-2.5 p-2.5 rounded-lg bg-slate-50 border border-slate-200/80">
+                            <div className="flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl bg-slate-50/70 border border-slate-200">
                               <div className="flex items-center space-x-2.5 min-w-0">
-                                <div className="w-8 h-8 rounded-lg bg-rose-50 border border-rose-100 text-rose-600 flex items-center justify-center shrink-0">
+                                <div className="w-8 h-8 rounded-lg bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
                                   <FileText className="w-4 h-4" />
                                 </div>
                                 <div className="min-w-0">
-                                  <div className="text-xs font-bold text-slate-900 truncate">
+                                  <div className="text-xs font-semibold text-slate-900 truncate">
                                     {pol.pdfName || pol.title || 'Trip Policies & Details.pdf'}
                                   </div>
                                   <div className="text-[11px] text-slate-500">
@@ -1310,10 +1366,10 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
                                   href={pol.pdfUrl}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="inline-flex items-center space-x-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-800 text-[11px] font-semibold transition-colors"
+                                  className="inline-flex items-center space-x-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 text-[11px] font-semibold transition-colors"
                                 >
                                   <ExternalLink className="w-3 h-3" />
-                                  <span>View PDF</span>
+                                  <span>View</span>
                                 </a>
                                 {downloadUrl && (
                                   <a
@@ -1328,7 +1384,7 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
                               </div>
                             </div>
                           ) : (
-                            <div className="text-xs font-bold text-slate-900">{pol.title}</div>
+                            <div className="text-xs font-semibold text-slate-900">{pol.title}</div>
                           )}
 
                           {pol.content && (
@@ -1338,7 +1394,7 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
                           )}
 
                           {showCheckbox && (
-                            <label className="flex items-start space-x-2 cursor-pointer pt-0.5">
+                            <label className="flex items-start space-x-2.5 cursor-pointer pt-0.5">
                               <input
                                 type="checkbox"
                                 required={pol.required}
@@ -1346,7 +1402,7 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
                                 onChange={(e) =>
                                   setPolicyAcks((prev) => ({ ...prev, [pol.id]: e.target.checked }))
                                 }
-                                className="w-4 h-4 mt-0.5 rounded border-slate-300 text-slate-900"
+                                className="w-4 h-4 mt-0.5 rounded border-slate-300 text-[#0F162A]"
                               />
                               <span className="text-xs font-medium text-slate-800">
                                 {ackLabel}{' '}
@@ -1361,45 +1417,47 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
                 </div>
               )}
 
-              <div>
-                <label className="block text-xs font-semibold text-[#0F162A] mb-1 uppercase tracking-wider">
-                  Special Notes / Dietary / Room Needs
+              <div className="pt-5 border-t border-slate-100">
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Special Notes / Dietary / Room Needs <span className="text-slate-400 font-normal">(Optional)</span>
                 </label>
                 <textarea
                   rows={2}
                   value={specialRequests}
                   onChange={(e) => setSpecialRequests(e.target.value)}
                   placeholder="e.g. Vegetarian meal preference, single room supplement..."
-                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-[#0F162A]/40"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/50 focus:bg-white text-xs sm:text-sm focus:outline-none focus:border-[#0F162A] focus:ring-2 focus:ring-[#0F162A]/10 transition-colors"
                 />
               </div>
 
-              {isSubmitLockedByPolicies && (
-                <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2.5 flex items-center space-x-2">
-                  <Lock className="w-3.5 h-3.5 shrink-0" />
-                  <span>Please tick the policy acknowledgement checkbox above to unlock submission.</span>
-                </p>
-              )}
+              <div className="pt-2 space-y-2">
+                <button
+                  type="submit"
+                  disabled={isSubmitting || isSubmitLockedByPolicies}
+                  className="w-full bg-[#0F162A] hover:bg-[#1E293B] text-white font-semibold py-3.5 rounded-xl shadow-lg transition-all text-sm active:scale-98 disabled:opacity-55 disabled:cursor-not-allowed flex items-center justify-center space-x-2"
+                >
+                  {isSubmitting ? (
+                    <>
+                      <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                      <span>Submitting Registration...</span>
+                    </>
+                  ) : isSubmitLockedByPolicies ? (
+                    <>
+                      <Lock className="w-4 h-4" />
+                      <span>Acknowledge Policy to Unlock Submit</span>
+                    </>
+                  ) : (
+                    <span>Submit Registration</span>
+                  )}
+                </button>
 
-              <button
-                type="submit"
-                disabled={isSubmitting || isSubmitLockedByPolicies}
-                className="w-full bg-[#0F162A] hover:bg-[#1E293B] text-white font-medium py-3.5 rounded-xl shadow-lg transition-all mt-4 text-sm active:scale-98 disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center space-x-2"
-              >
-                {isSubmitting ? (
-                  <>
-                    <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                    <span>Submitting Registration...</span>
-                  </>
-                ) : isSubmitLockedByPolicies ? (
-                  <>
-                    <Lock className="w-4 h-4" />
-                    <span>Acknowledge Policy to Unlock Submit</span>
-                  </>
-                ) : (
-                  <span>Submit Registration</span>
+                {isSubmitLockedByPolicies && (
+                  <p className="text-[11px] text-amber-700 text-center flex items-center justify-center space-x-1.5">
+                    <Lock className="w-3 h-3 shrink-0" />
+                    <span>Tick the policy acknowledgement checkbox above to enable submission.</span>
+                  </p>
                 )}
-              </button>
+              </div>
             </form>
             </>
             )}
