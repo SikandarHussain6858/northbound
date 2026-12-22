@@ -163,12 +163,9 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
     };
   }, [isOpen, onClose]);
 
-  if (!isOpen || !trip) return null;
-
   const activeTrip = liveTrip || trip;
-  const pricePerPerson = activeTrip.pricePerPerson || 0;
   const maxParticipants =
-    !activeTrip.unlimitedCapacity && activeTrip.spotsLeft !== null
+    activeTrip && !activeTrip.unlimitedCapacity && activeTrip.spotsLeft !== null
       ? Math.max(1, Math.min(12, activeTrip.spotsLeft))
       : 12;
   const safeParticipants = Math.max(1, Math.min(maxParticipants, numberOfParticipants));
@@ -186,6 +183,10 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
       return prev.slice(0, neededGuests);
     });
   }, [safeParticipants]);
+
+  if (!isOpen || !trip || !activeTrip) return null;
+
+  const pricePerPerson = activeTrip.pricePerPerson || 0;
   const pricingBreakdown = calculateTripPricing(
     pricePerPerson,
     safeParticipants,
