@@ -856,6 +856,182 @@ async function runTests() {
     assert.ok(discountCellValues.some((v) => v.includes('Squad 3+ Discount')));
     console.log('✓ Early Bird & Group discounts, stacking modes, expiry, and Excel export verified');
 
+    // 14. Per-traveler details & custom form fields for multi-person group registration
+    const perTravelerTripRes = await fetch(`${baseUrl}/admin/trips`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        title: 'Group Manifest Expedition',
+        destination: 'Fairy Meadows',
+        departureDate: '2027-11-01',
+        returnDate: '2027-11-05',
+        pricePerPerson: 40000,
+        image: '/photos/fairy-meadows.jpg',
+        description: 'Testing per-traveler group form fields.',
+        status: 'Published',
+        receiptUploadEnabled: false,
+        customFields: [
+          { id: 'cnic', label: 'CNIC Number', type: 'short_text', required: true },
+          {
+            id: 'gender',
+            label: 'Gender',
+            type: 'multiple_choice',
+            required: true,
+            options: ['Male', 'Female']
+          }
+        ],
+        discounts: {
+          group: { enabled: true, minParticipants: 3, type: 'fixed', value: 5000 }
+        }
+      })
+    });
+    assert.equal(perTravelerTripRes.status, 201);
+    const { trip: perTravelerTrip } = (await perTravelerTripRes.json()) as {
+      trip: { id: string };
+    };
+
+    // Mismatched participants array count returns 400
+    const mismatchCountRes = await fetch(`${baseUrl}/bookings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        tripId: perTravelerTrip.id,
+        customerName: 'Lead One',
+        phoneNumber: '+92 300 1110001',
+        email: 'lead.one@example.com',
+        numberOfParticipants: 3,
+        participants: [
+          {
+            name: 'Lead One',
+            phoneNumber: '+92 300 1110001',
+            customAnswers: [
+              { fieldId: 'cnic', label: 'CNIC Number', value: '35201-0000001-1' },
+              { fieldId: 'gender', label: 'Gender', value: 'Male' }
+            ]
+          }
+        ]
+      })
+    });
+    assert.equal(mismatchCountRes.status, 400);
+
+    // Missing required custom field for Traveler 2 returns 400
+    const missingGuestFieldRes = await fetch(`${baseUrl}/bookings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        tripId: perTravelerTrip.id,
+        customerName: 'Lead One',
+        phoneNumber: '+92 300 1110001',
+        email: 'lead.one@example.com',
+        numberOfParticipants: 3,
+        participants: [
+          {
+            name: 'Lead One',
+            phoneNumber: '+92 300 1110001',
+            customAnswers: [
+              { fieldId: 'cnic', label: 'CNIC Number', value: '35201-0000001-1' },
+              { fieldId: 'gender', label: 'Gender', value: 'Male' }
+            ]
+          },
+          {
+            name: 'Guest Two',
+            phoneNumber: '+92 300 1110002',
+            customAnswers: [{ fieldId: 'gender', label: 'Gender', value: 'Female' }]
+          },
+          {
+            name: 'Guest Three',
+            phoneNumber: '+92 300 1110003',
+            customAnswers: [
+              { fieldId: 'cnic', label: 'CNIC Number', value: '35201-0000003-3' },
+              { fieldId: 'gender', label: 'Gender', value: 'Male' }
+            ]
+          }
+        ]
+      })
+    });
+    assert.equal(missingGuestFieldRes.status, 400);
+
+    // Valid 3-traveler registration stores all 3 travelers' individual details & answers
+    const validGroupRes = await fetch(`${baseUrl}/bookings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        tripId: perTravelerTrip.id,
+        customerName: 'Lead One',
+        phoneNumber: '+92 300 1110001',
+        email: 'lead.one@example.com',
+        numberOfParticipants: 3,
+        participants: [
+          {
+            name: 'Lead One',
+            phoneNumber: '+92 300 1110001',
+            email: 'lead.one@example.com',
+            customAnswers: [
+              { fieldId: 'cnic', label: 'CNIC Number', value: '35201-0000001-1' },
+              { fieldId: 'gender', label: 'Gender', value: 'Male' }
+            ]
+          },
+          {
+            name: 'Guest Two',
+            phoneNumber: '+92 300 1110002',
+            email: 'guest.two@example.com',
+            customAnswers: [
+              { fieldId: 'cnic', label: 'CNIC Number', value: '35201-0000002-2' },
+              { fieldId: 'gender', label: 'Gender', value: 'Female' }
+            ]
+          },
+          {
+            name: 'Guest Three',
+            phoneNumber: '+92 300 1110003',
+            customAnswers: [
+              { fieldId: 'cnic', label: 'CNIC Number', value: '35201-0000003-3' },
+              { fieldId: 'gender', label: 'Gender', value: 'Male' }
+            ]
+          }
+        ]
+      })
+    });
+    assert.equal(validGroupRes.status, 201);
+    const { booking: validGroupBooking } = (await validGroupRes.json()) as {
+      booking: {
+        totalBookingAmount: number;
+        participants: Array<{
+          name: string;
+          phoneNumber?: string;
+          customAnswers?: Array<{ fieldId: string; value: string }>;
+        }>;
+      };
+    };
+    assert.equal(validGroupBooking.totalBookingAmount, 105000); // 3 * (40000 - 5000)
+    assert.equal(validGroupBooking.participants.length, 3);
+    assert.equal(validGroupBooking.participants[1]?.name, 'Guest Two');
+    assert.equal(validGroupBooking.participants[1]?.phoneNumber, '+92 300 1110002');
+    assert.equal(
+      validGroupBooking.participants[1]?.customAnswers?.find((a) => a.fieldId === 'cnic')?.value,
+      '35201-0000002-2'
+    );
+
+    // Excel export emits 3 manifest rows (one per traveler) without double-counting totals
+    const groupXlsxRes = await fetch(
+      `${baseUrl}/admin/bookings/export.xlsx?tripId=${encodeURIComponent(perTravelerTrip.id)}&col=customer_name&col=phone&col=total_amount&col=custom:id:cnic`,
+      { headers: { Authorization: `Bearer ${token}` } }
+    );
+    assert.equal(groupXlsxRes.status, 200);
+    const groupWb = new ExcelJS.Workbook();
+    await groupWb.xlsx.load(Buffer.from(await groupXlsxRes.arrayBuffer()) as any);
+    const groupSheet = groupWb.worksheets[0];
+    assert.equal(groupSheet.rowCount, 4); // 1 header + 3 travelers
+    assert.equal(groupSheet.getRow(2).getCell(1).value, 'Lead One');
+    assert.equal(groupSheet.getRow(2).getCell(3).value, 105000);
+    assert.equal(groupSheet.getRow(2).getCell(4).value, '35201-0000001-1');
+    assert.equal(groupSheet.getRow(3).getCell(1).value, 'Guest Two');
+    assert.equal(groupSheet.getRow(3).getCell(2).value, '+92 300 1110002');
+    assert.equal(groupSheet.getRow(3).getCell(3).value, '');
+    assert.equal(groupSheet.getRow(3).getCell(4).value, '35201-0000002-2');
+    assert.equal(groupSheet.getRow(4).getCell(1).value, 'Guest Three');
+    assert.equal(groupSheet.getRow(4).getCell(4).value, '35201-0000003-3');
+    console.log('✓ Per-traveler group details validation, storage & multi-row Excel export verified');
+
     // Archive trip
     const archiveRes = await fetch(`${baseUrl}/admin/trips/${draftTrip.id}/status`, {
       method: 'PATCH',

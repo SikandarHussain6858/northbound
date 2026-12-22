@@ -72,12 +72,20 @@ export interface FileUploadPayload {
   fileBase64: string;
 }
 
+export interface CreateBookingParticipantPayload {
+  name: string;
+  phoneNumber?: string;
+  email?: string;
+  customAnswers?: Array<CustomAnswer & { file?: FileUploadPayload }>;
+}
+
 export interface CreateBookingPayload {
   tripId: string;
   customerName: string;
   phoneNumber: string;
   email: string;
   numberOfParticipants: number;
+  participants?: CreateBookingParticipantPayload[];
   specialRequests?: string;
   idempotencyKey?: string;
   customAnswers?: Array<CustomAnswer & { file?: FileUploadPayload }>;

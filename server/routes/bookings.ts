@@ -15,6 +15,7 @@ import type {
   BookingStatus,
   BookingUploadedFile,
   CustomAnswer,
+  Participant,
   PolicyAcknowledgement
 } from '../../src/types/booking.js';
 import type { Trip, TripCustomField } from '../../src/types/trip.js';
@@ -156,6 +157,9 @@ export function createPublicBookingsRouter(db: AppDatabase): Router {
       const rawCustomAnswers = Array.isArray(req.body?.customAnswers)
         ? (req.body.customAnswers as Array<Record<string, unknown>>)
         : [];
+      const rawParticipants = Array.isArray(req.body?.participants)
+        ? (req.body.participants as Array<Record<string, unknown>>)
+        : null;
       const rawPolicyAcks = Array.isArray(req.body?.policyAcknowledgements)
         ? (req.body.policyAcknowledgements as Array<Record<string, unknown>>)
         : [];
@@ -194,13 +198,6 @@ export function createPublicBookingsRouter(db: AppDatabase): Router {
             deduplicated: true
           });
           return;
-        }
-      }
-
-      const answerMap = new Map<string, Record<string, unknown>>();
-      for (const ans of rawCustomAnswers) {
-        if (ans && typeof ans.fieldId === 'string') {
-          answerMap.set(ans.fieldId, ans);
         }
       }
 
@@ -247,112 +244,221 @@ export function createPublicBookingsRouter(db: AppDatabase): Router {
         const bookingId = `bkg-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
         const bookingReference = await generateBookingReference(tx);
 
-        // Validate & process custom form fields
-        const formattedAnswers: CustomAnswer[] = [];
+        // Validate & process custom form fields per traveler
         const uploadedFiles: BookingUploadedFile[] = [];
 
-        for (const field of activeFields) {
-          const rawAns = answerMap.get(field.id);
-          const val = rawAns?.value;
-
-          if (field.type === 'file_upload') {
-            const parsedFile = parseFileUploadPayload(rawAns?.file ?? val, field.label);
-            if (field.required && !parsedFile) {
-              throw new HttpError(400, `Please upload the required file: "${field.label}"`);
+        const processCustomAnswers = async (
+          answerList: Array<Record<string, unknown>>,
+          travelerLabel?: string
+        ): Promise<CustomAnswer[]> => {
+          const perTravelerMap = new Map<string, Record<string, unknown>>();
+          for (const ans of answerList) {
+            if (ans && typeof ans.fieldId === 'string') {
+              perTravelerMap.set(ans.fieldId, ans);
             }
-            if (parsedFile) {
-              const fileId = `up_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
-              await tx.run(
-                `
-                INSERT INTO media_files (id, bucket, filename, mime_type, data, size_bytes, created_at)
-                VALUES (?, 'form_uploads', ?, ?, ?, ?, ?)
-              `,
-                fileId,
-                parsedFile.fileName,
-                parsedFile.mimeType,
-                parsedFile.buffer,
-                parsedFile.buffer.length,
-                now
+          }
+          const prefix = travelerLabel ? `${travelerLabel}: ` : '';
+          const out: CustomAnswer[] = [];
+
+          for (const field of activeFields) {
+            const rawAns = perTravelerMap.get(field.id);
+            const val = rawAns?.value;
+
+            if (field.type === 'file_upload') {
+              const parsedFile = parseFileUploadPayload(
+                rawAns?.file ?? val,
+                `${prefix}${field.label}`
               );
-              const fileUrl = `/api/admin/uploads/files/${fileId}`;
-              uploadedFiles.push({
-                fieldId: field.id,
-                label: field.label,
-                fileId,
-                fileName: parsedFile.fileName,
-                mimeType: parsedFile.mimeType,
-                sizeBytes: parsedFile.buffer.length,
-                url: fileUrl
-              });
-              formattedAnswers.push({
+              if (field.required && !parsedFile) {
+                throw new HttpError(
+                  400,
+                  `${prefix}Please upload the required file: "${field.label}"`
+                );
+              }
+              if (parsedFile) {
+                const fileId = `up_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+                await tx.run(
+                  `
+                  INSERT INTO media_files (id, bucket, filename, mime_type, data, size_bytes, created_at)
+                  VALUES (?, 'form_uploads', ?, ?, ?, ?, ?)
+                `,
+                  fileId,
+                  parsedFile.fileName,
+                  parsedFile.mimeType,
+                  parsedFile.buffer,
+                  parsedFile.buffer.length,
+                  now
+                );
+                const fileUrl = `/api/admin/uploads/files/${fileId}`;
+                uploadedFiles.push({
+                  fieldId: field.id,
+                  label: travelerLabel ? `${travelerLabel} — ${field.label}` : field.label,
+                  fileId,
+                  fileName: parsedFile.fileName,
+                  mimeType: parsedFile.mimeType,
+                  sizeBytes: parsedFile.buffer.length,
+                  url: fileUrl
+                });
+                out.push({
+                  fieldId: field.id,
+                  label: field.label,
+                  fieldType: field.type,
+                  value: parsedFile.fileName,
+                  fileId,
+                  fileName: parsedFile.fileName,
+                  fileUrl,
+                  mimeType: parsedFile.mimeType
+                });
+              } else {
+                out.push({
+                  fieldId: field.id,
+                  label: field.label,
+                  fieldType: field.type,
+                  value: 'No file uploaded'
+                });
+              }
+              continue;
+            }
+
+            if (isFieldMultiChoice(field.type)) {
+              const arr = Array.isArray(val)
+                ? val.map((v) => String(v).trim()).filter(Boolean)
+                : [];
+              if (field.required && arr.length === 0) {
+                throw new HttpError(
+                  400,
+                  `${prefix}Please select at least one option for: "${field.label}"`
+                );
+              }
+              out.push({
                 fieldId: field.id,
                 label: field.label,
                 fieldType: field.type,
-                value: parsedFile.fileName,
-                fileId,
-                fileName: parsedFile.fileName,
-                fileUrl,
-                mimeType: parsedFile.mimeType
+                value: arr
               });
-            } else {
-              formattedAnswers.push({
+              continue;
+            }
+
+            if (field.type === 'checkbox') {
+              const checked = Boolean(val);
+              if (field.required && !checked) {
+                throw new HttpError(
+                  400,
+                  `${prefix}Please check and agree to: "${field.label}"`
+                );
+              }
+              out.push({
                 fieldId: field.id,
                 label: field.label,
                 fieldType: field.type,
-                value: 'No file uploaded'
+                value: checked
               });
+              continue;
             }
-            continue;
-          }
 
-          if (isFieldMultiChoice(field.type)) {
-            const arr = Array.isArray(val) ? val.map((v) => String(v).trim()).filter(Boolean) : [];
-            if (field.required && arr.length === 0) {
-              throw new HttpError(400, `Please select at least one option for: "${field.label}"`);
+            const strVal = val !== undefined && val !== null ? String(val).trim() : '';
+            if (field.required && strVal === '') {
+              throw new HttpError(
+                400,
+                `${prefix}Please answer the required question: "${field.label}"`
+              );
             }
-            formattedAnswers.push({
+            if (
+              isFieldSingleChoice(field.type) &&
+              strVal !== '' &&
+              field.options &&
+              field.options.length > 0 &&
+              !field.options.includes(strVal)
+            ) {
+              throw new HttpError(400, `${prefix}Invalid selection for "${field.label}".`);
+            }
+
+            out.push({
               fieldId: field.id,
               label: field.label,
               fieldType: field.type,
-              value: arr
+              value:
+                strVal !== '' ? (field.type === 'number' ? Number(strVal) : strVal) : 'Not answered'
             });
-            continue;
           }
 
-          if (field.type === 'checkbox') {
-            const checked = Boolean(val);
-            if (field.required && !checked) {
-              throw new HttpError(400, `Please check and agree to: "${field.label}"`);
+          return out;
+        };
+
+        const leadRawAnswers =
+          rawParticipants &&
+          rawParticipants[0] &&
+          Array.isArray(rawParticipants[0].customAnswers)
+            ? (rawParticipants[0].customAnswers as Array<Record<string, unknown>>)
+            : rawCustomAnswers;
+        const formattedAnswers = await processCustomAnswers(
+          leadRawAnswers,
+          numberOfParticipants > 1 && rawParticipants ? 'Traveler 1' : undefined
+        );
+
+        const participants: Participant[] = [
+          {
+            name: customerName,
+            phoneNumber,
+            email,
+            customAnswers: formattedAnswers
+          }
+        ];
+
+        if (rawParticipants && numberOfParticipants > 1) {
+          if (rawParticipants.length !== numberOfParticipants) {
+            throw new HttpError(
+              400,
+              `Please provide details for all ${numberOfParticipants} travelers.`
+            );
+          }
+          for (let idx = 1; idx < numberOfParticipants; idx++) {
+            const rawGuest = rawParticipants[idx] || {};
+            const guestLabel = `Traveler ${idx + 1}`;
+            const guestName =
+              typeof rawGuest.name === 'string' ? rawGuest.name.trim() : '';
+            const guestPhone =
+              typeof rawGuest.phoneNumber === 'string' ? rawGuest.phoneNumber.trim() : '';
+            const guestEmail =
+              typeof rawGuest.email === 'string' ? rawGuest.email.trim() : '';
+
+            if (guestName.length < 2) {
+              throw new HttpError(
+                400,
+                `${guestLabel}: Full name must be at least 2 characters.`
+              );
             }
-            formattedAnswers.push({
-              fieldId: field.id,
-              label: field.label,
-              fieldType: field.type,
-              value: checked
+            if (guestPhone.length < 7) {
+              throw new HttpError(
+                400,
+                `${guestLabel}: Please enter a valid phone or WhatsApp number.`
+              );
+            }
+            if (guestEmail && !EMAIL_RE.test(guestEmail)) {
+              throw new HttpError(
+                400,
+                `${guestLabel}: Please enter a valid email address.`
+              );
+            }
+
+            const guestRawAnswers = Array.isArray(rawGuest.customAnswers)
+              ? (rawGuest.customAnswers as Array<Record<string, unknown>>)
+              : [];
+            const guestFormattedAnswers = await processCustomAnswers(guestRawAnswers, guestLabel);
+
+            participants.push({
+              name: guestName,
+              phoneNumber: guestPhone,
+              ...(guestEmail ? { email: guestEmail } : {}),
+              customAnswers: guestFormattedAnswers
             });
-            continue;
           }
-
-          const strVal = val !== undefined && val !== null ? String(val).trim() : '';
-          if (field.required && strVal === '') {
-            throw new HttpError(400, `Please answer the required question: "${field.label}"`);
+        } else {
+          for (let idx = 1; idx < numberOfParticipants; idx++) {
+            participants.push({
+              name: `Guest ${idx + 1} (${customerName} Group)`
+            });
           }
-          if (
-            isFieldSingleChoice(field.type) &&
-            strVal !== '' &&
-            field.options &&
-            field.options.length > 0 &&
-            !field.options.includes(strVal)
-          ) {
-            throw new HttpError(400, `Invalid selection for "${field.label}".`);
-          }
-
-          formattedAnswers.push({
-            fieldId: field.id,
-            label: field.label,
-            fieldType: field.type,
-            value: strVal !== '' ? (field.type === 'number' ? Number(strVal) : strVal) : 'Not answered'
-          });
         }
 
         // Validate compulsory policy acknowledgements
@@ -409,13 +515,6 @@ export function createPublicBookingsRouter(db: AppDatabase): Router {
         );
         const totalBookingAmount = pricingBreakdown.finalTotal;
         const formattedAmount = `PKR ${totalBookingAmount.toLocaleString('en-US')}`;
-
-        const participants = [
-          { name: customerName },
-          ...Array.from({ length: Math.max(0, numberOfParticipants - 1) }).map((_, idx) => ({
-            name: `Guest ${idx + 2} (${customerName} Group)`
-          }))
-        ];
 
         const payment = {
           status: 'Unpaid',
@@ -1395,13 +1494,6 @@ export function createAdminBookingsRouter(db: AppDatabase): Router {
         const totalBookingAmount = pricingBreakdown.finalTotal;
         const formattedAmount = `PKR ${totalBookingAmount.toLocaleString('en-US')}`;
 
-        const participants = [
-          { name: customerName },
-          ...Array.from({ length: Math.max(0, numberOfParticipants - 1) }).map((_, idx) => ({
-            name: `Guest ${idx + 2} (${customerName} Group)`
-          }))
-        ];
-
         let nextCustomAnswers: CustomAnswer[] = [];
         try {
           nextCustomAnswers = JSON.parse(existing.custom_answers_json || '[]') as CustomAnswer[];
@@ -1431,6 +1523,28 @@ export function createAdminBookingsRouter(db: AppDatabase): Router {
               };
             });
         }
+
+        let existingParticipants: Participant[] = [];
+        try {
+          existingParticipants = JSON.parse(existing.participants_json || '[]') as Participant[];
+        } catch {
+          existingParticipants = [];
+        }
+        const participants: Participant[] = [
+          {
+            ...(existingParticipants[0] || {}),
+            name: customerName,
+            phoneNumber,
+            email,
+            customAnswers: nextCustomAnswers
+          },
+          ...Array.from({ length: Math.max(0, numberOfParticipants - 1) }).map((_, idx) => {
+            const prevGuest = existingParticipants[idx + 1];
+            return prevGuest && prevGuest.name
+              ? prevGuest
+              : { name: `Guest ${idx + 2} (${customerName} Group)` };
+          })
+        ];
 
         const now = new Date().toISOString();
         await tx.run(

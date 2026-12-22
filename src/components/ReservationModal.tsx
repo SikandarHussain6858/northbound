@@ -18,11 +18,32 @@ import {
   Tag
 } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
-import { api, notifyTripsRefresh, type FileUploadPayload } from '../services/api';
+import {
+  api,
+  notifyTripsRefresh,
+  type CreateBookingParticipantPayload,
+  type FileUploadPayload
+} from '../services/api';
 import { fileToOptimizedDataUrl } from '../utils/imageUtils';
 import { Booking, CustomAnswer } from '../types/booking';
-import { Trip } from '../types/trip';
+import { Trip, TripCustomField } from '../types/trip';
 import { calculateTripPricing, formatDiscountValue } from '../types/pricing';
+
+interface GuestTravelerDraft {
+  name: string;
+  phoneNumber: string;
+  email: string;
+  customAnswers: Record<string, string | number | boolean | string[]>;
+  fileUploads: Record<string, FileUploadPayload>;
+}
+
+const createEmptyGuestDraft = (): GuestTravelerDraft => ({
+  name: '',
+  phoneNumber: '',
+  email: '',
+  customAnswers: {},
+  fileUploads: {}
+});
 
 interface ReservationModalProps {
   isOpen: boolean;
@@ -88,6 +109,7 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
   const [phoneNumber, setPhoneNumber] = useState('');
   const [email, setEmail] = useState('');
   const [numberOfParticipants, setNumberOfParticipants] = useState(1);
+  const [guestTravelers, setGuestTravelers] = useState<GuestTravelerDraft[]>([]);
   const [specialRequests, setSpecialRequests] = useState('');
   const [customAnswers, setCustomAnswers] = useState<Record<string, string | number | boolean | string[]>>({});
   const [fileUploads, setFileUploads] = useState<Record<string, FileUploadPayload>>({});
@@ -106,6 +128,7 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
     if (!isOpen || !trip) return;
     setLiveTrip(trip);
     setNumberOfParticipants(1);
+    setGuestTravelers([]);
     setPolicyAcks({});
     setIdempotencyKey(
       typeof crypto !== 'undefined' && crypto.randomUUID
@@ -149,6 +172,20 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
       ? Math.max(1, Math.min(12, activeTrip.spotsLeft))
       : 12;
   const safeParticipants = Math.max(1, Math.min(maxParticipants, numberOfParticipants));
+
+  useEffect(() => {
+    const neededGuests = Math.max(0, safeParticipants - 1);
+    setGuestTravelers((prev) => {
+      if (prev.length === neededGuests) return prev;
+      if (prev.length < neededGuests) {
+        return [
+          ...prev,
+          ...Array.from({ length: neededGuests - prev.length }, () => createEmptyGuestDraft())
+        ];
+      }
+      return prev.slice(0, neededGuests);
+    });
+  }, [safeParticipants]);
   const pricingBreakdown = calculateTripPricing(
     pricePerPerson,
     safeParticipants,
@@ -193,6 +230,77 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
     }
   };
 
+  const updateGuestField = (
+    guestIdx: number,
+    key: 'name' | 'phoneNumber' | 'email',
+    value: string
+  ) => {
+    setGuestTravelers((prev) =>
+      prev.map((g, i) => (i === guestIdx ? { ...g, [key]: value } : g))
+    );
+  };
+
+  const updateGuestCustomAnswer = (
+    guestIdx: number,
+    fieldId: string,
+    value: string | number | boolean | string[]
+  ) => {
+    setGuestTravelers((prev) =>
+      prev.map((g, i) =>
+        i === guestIdx
+          ? { ...g, customAnswers: { ...g.customAnswers, [fieldId]: value } }
+          : g
+      )
+    );
+  };
+
+  const toggleGuestMultiCheckbox = (guestIdx: number, fieldId: string, option: string) => {
+    setGuestTravelers((prev) =>
+      prev.map((g, i) => {
+        if (i !== guestIdx) return g;
+        const current = Array.isArray(g.customAnswers[fieldId])
+          ? (g.customAnswers[fieldId] as string[])
+          : [];
+        const next = current.includes(option)
+          ? current.filter((o) => o !== option)
+          : [...current, option];
+        return { ...g, customAnswers: { ...g.customAnswers, [fieldId]: next } };
+      })
+    );
+  };
+
+  const handleGuestFieldFileSelect = async (
+    guestIdx: number,
+    fieldId: string,
+    file?: File
+  ) => {
+    if (!file) return;
+    setValidationError('');
+    try {
+      const payload = await readFileAsUploadPayload(file);
+      setGuestTravelers((prev) =>
+        prev.map((g, i) =>
+          i === guestIdx
+            ? { ...g, fileUploads: { ...g.fileUploads, [fieldId]: payload } }
+            : g
+        )
+      );
+    } catch (err) {
+      setValidationError(err instanceof Error ? err.message : 'Invalid file.');
+    }
+  };
+
+  const removeGuestFile = (guestIdx: number, fieldId: string) => {
+    setGuestTravelers((prev) =>
+      prev.map((g, i) => {
+        if (i !== guestIdx) return g;
+        const nextFiles = { ...g.fileUploads };
+        delete nextFiles[fieldId];
+        return { ...g, fileUploads: nextFiles };
+      })
+    );
+  };
+
   const handleInitialReceiptSelect = async (file?: File) => {
     if (!file) return;
     setValidationError('');
@@ -214,36 +322,73 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
     setValidationError('');
 
     const fields = activeTrip.customFields || [];
-    for (const field of fields) {
-      if (field.type === 'file_upload') {
-        if (field.required && !fileUploads[field.id]) {
-          setValidationError(`Please upload the required file: "${field.label}"`);
+
+    const validateFieldsForTraveler = (
+      answersMap: Record<string, string | number | boolean | string[]>,
+      uploadsMap: Record<string, FileUploadPayload>,
+      travelerPrefix: string
+    ): string | null => {
+      for (const field of fields) {
+        if (field.type === 'file_upload') {
+          if (field.required && !uploadsMap[field.id]) {
+            return `${travelerPrefix}Please upload the required file: "${field.label}"`;
+          }
+          continue;
+        }
+        if (field.type === 'checkboxes') {
+          const arr = Array.isArray(answersMap[field.id])
+            ? (answersMap[field.id] as string[])
+            : [];
+          if (field.required && arr.length === 0) {
+            return `${travelerPrefix}Please select at least one option for: "${field.label}"`;
+          }
+          continue;
+        }
+        if (field.type === 'checkbox') {
+          if (field.required && !answersMap[field.id]) {
+            return `${travelerPrefix}Please check and agree to: "${field.label}"`;
+          }
+          continue;
+        }
+        const val = answersMap[field.id];
+        if (field.required && (val === undefined || val === null || String(val).trim() === '')) {
+          return `${travelerPrefix}Please answer the required question: "${field.label}"`;
+        }
+      }
+      return null;
+    };
+
+    const leadFieldErr = validateFieldsForTraveler(
+      customAnswers,
+      fileUploads,
+      safeParticipants > 1 ? 'Traveler 1: ' : ''
+    );
+    if (leadFieldErr) {
+      setValidationError(leadFieldErr);
+      return;
+    }
+
+    if (safeParticipants > 1) {
+      for (let i = 0; i < safeParticipants - 1; i++) {
+        const guest = guestTravelers[i] || createEmptyGuestDraft();
+        const label = `Traveler ${i + 2}`;
+        if (guest.name.trim().length < 2) {
+          setValidationError(`${label}: Full name must be at least 2 characters.`);
           return;
         }
-        continue;
-      }
-
-      if (field.type === 'checkboxes') {
-        const arr = Array.isArray(customAnswers[field.id]) ? (customAnswers[field.id] as string[]) : [];
-        if (field.required && arr.length === 0) {
-          setValidationError(`Please select at least one option for: "${field.label}"`);
+        if (guest.phoneNumber.trim().length < 7) {
+          setValidationError(`${label}: Please enter a valid phone or WhatsApp number.`);
           return;
         }
-        continue;
-      }
-
-      if (field.type === 'checkbox') {
-        if (field.required && !customAnswers[field.id]) {
-          setValidationError(`Please check and agree to: "${field.label}"`);
+        const guestFieldErr = validateFieldsForTraveler(
+          guest.customAnswers,
+          guest.fileUploads,
+          `${label}: `
+        );
+        if (guestFieldErr) {
+          setValidationError(guestFieldErr);
           return;
         }
-        continue;
-      }
-
-      const val = customAnswers[field.id];
-      if (field.required && (val === undefined || val === null || String(val).trim() === '')) {
-        setValidationError(`Please answer the required question: "${field.label}"`);
-        return;
       }
     }
 
@@ -260,18 +405,30 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
       return;
     }
 
+    const guestUploadsTotalLen = guestTravelers
+      .slice(0, Math.max(0, safeParticipants - 1))
+      .reduce(
+        (sum, g) =>
+          sum + Object.values(g.fileUploads).reduce((s, f) => s + (f.fileBase64?.length || 0), 0),
+        0
+      );
+
     const totalBase64Len =
       (initialReceiptFile?.fileBase64.length || 0) +
-      Object.values(fileUploads).reduce((sum, f) => sum + (f.fileBase64?.length || 0), 0);
+      Object.values(fileUploads).reduce((sum, f) => sum + (f.fileBase64?.length || 0), 0) +
+      guestUploadsTotalLen;
     if (totalBase64Len > MAX_TOTAL_BASE64_CHARS) {
       setValidationError('Combined uploaded files exceed 3.5 MB. Please attach smaller files and try again.');
       return;
     }
 
-    const formattedCustomAnswers: Array<CustomAnswer & { file?: FileUploadPayload }> = fields.map(
-      (field) => {
+    const buildAnswersPayload = (
+      answersMap: Record<string, string | number | boolean | string[]>,
+      uploadsMap: Record<string, FileUploadPayload>
+    ): Array<CustomAnswer & { file?: FileUploadPayload }> =>
+      fields.map((field) => {
         if (field.type === 'file_upload') {
-          const filePayload = fileUploads[field.id];
+          const filePayload = uploadsMap[field.id];
           return {
             fieldId: field.id,
             label: field.label,
@@ -280,7 +437,7 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
             file: filePayload
           };
         }
-        const val = customAnswers[field.id];
+        const val = answersMap[field.id];
         return {
           fieldId: field.id,
           label: field.label,
@@ -294,8 +451,26 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
               ? []
               : 'Not answered'
         };
-      }
-    );
+      });
+
+    const formattedCustomAnswers = buildAnswersPayload(customAnswers, fileUploads);
+    const participantsPayload: CreateBookingParticipantPayload[] | undefined =
+      safeParticipants > 1
+        ? [
+            {
+              name: customerName.trim(),
+              phoneNumber: phoneNumber.trim(),
+              email: email.trim(),
+              customAnswers: formattedCustomAnswers
+            },
+            ...guestTravelers.slice(0, safeParticipants - 1).map((g) => ({
+              name: g.name.trim(),
+              phoneNumber: g.phoneNumber.trim(),
+              ...(g.email.trim() ? { email: g.email.trim() } : {}),
+              customAnswers: buildAnswersPayload(g.customAnswers, g.fileUploads)
+            }))
+          ]
+        : undefined;
 
     const policyAcknowledgements = policies.map((pol) => ({
       policyId: pol.id,
@@ -310,6 +485,7 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
         phoneNumber: phoneNumber.trim(),
         email: email.trim(),
         numberOfParticipants: safeParticipants,
+        participants: participantsPayload,
         specialRequests: specialRequests.trim() || undefined,
         idempotencyKey,
         customAnswers: formattedCustomAnswers,
@@ -363,6 +539,7 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
     setPhoneNumber('');
     setEmail('');
     setNumberOfParticipants(1);
+    setGuestTravelers([]);
     setSpecialRequests('');
     setCustomAnswers({});
     setFileUploads({});
@@ -561,6 +738,15 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
             )}
 
             <form onSubmit={handleSubmit} className="space-y-4 text-xs sm:text-sm">
+              {safeParticipants > 1 && (
+                <div className="flex items-center justify-between px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold">
+                  <span>Traveler 1 — Lead / Primary Contact</span>
+                  <span className="text-[11px] font-normal text-slate-300">
+                    Receives confirmation &amp; boarding pass
+                  </span>
+                </div>
+              )}
+
               <div>
                 <label className="block text-xs font-semibold text-[#0F162A] mb-1 uppercase tracking-wider">
                   Full Name *
@@ -695,21 +881,21 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
                 </div>
               </div>
 
-              {/* Dynamic Custom Registration Questions */}
-              {activeTrip.customFields && activeTrip.customFields.length > 0 && (
-                <div className="bg-slate-50/80 p-4 rounded-2xl border border-slate-200/80 space-y-3.5">
-                  <div className="flex items-center justify-between pb-1 border-b border-slate-200">
-                    <h4 className="text-xs font-bold text-[#0F162A] uppercase tracking-wider">
-                      Registration Questionnaire
-                    </h4>
-                    <span className="text-[10px] font-mono text-slate-500">
-                      Form v{activeTrip.activeFormVersionNumber ?? 1}
-                    </span>
-                  </div>
-
+              {/* Dynamic Custom Registration Questions (Traveler 1) */}
+              {activeTrip.customFields && activeTrip.customFields.length > 0 && (() => {
+                const renderFieldsList = (
+                  fieldsList: TripCustomField[],
+                  answersMap: Record<string, string | number | boolean | string[]>,
+                  uploadsMap: Record<string, FileUploadPayload>,
+                  travelerIdx: number,
+                  onAnswer: (fieldId: string, val: string | number | boolean | string[]) => void,
+                  onToggleMulti: (fieldId: string, option: string) => void,
+                  onSelectFile: (fieldId: string, file?: File) => Promise<void>,
+                  onRemoveFile: (fieldId: string) => void
+                ) => (
                   <div className="space-y-3.5">
-                    {activeTrip.customFields.map((field) => (
-                      <div key={field.id} className="space-y-1">
+                    {fieldsList.map((field) => (
+                      <div key={`${travelerIdx}-${field.id}`} className="space-y-1">
                         {field.type !== 'checkbox' && (
                           <label className="block text-xs font-semibold text-slate-800">
                             {field.label} {field.required && <span className="text-rose-500">*</span>}
@@ -723,8 +909,8 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
                           <input
                             type="text"
                             required={field.required}
-                            value={(customAnswers[field.id] as string) || ''}
-                            onChange={(e) => handleCustomAnswerChange(field.id, e.target.value)}
+                            value={(answersMap[field.id] as string) || ''}
+                            onChange={(e) => onAnswer(field.id, e.target.value)}
                             placeholder={field.placeholder || 'Your answer'}
                             className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#0F162A]/40"
                           />
@@ -734,8 +920,8 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
                           <textarea
                             rows={2}
                             required={field.required}
-                            value={(customAnswers[field.id] as string) || ''}
-                            onChange={(e) => handleCustomAnswerChange(field.id, e.target.value)}
+                            value={(answersMap[field.id] as string) || ''}
+                            onChange={(e) => onAnswer(field.id, e.target.value)}
                             placeholder={field.placeholder || 'Your answer'}
                             className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#0F162A]/40"
                           />
@@ -745,8 +931,8 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
                           <input
                             type="number"
                             required={field.required}
-                            value={(customAnswers[field.id] as number) ?? ''}
-                            onChange={(e) => handleCustomAnswerChange(field.id, Number(e.target.value))}
+                            value={(answersMap[field.id] as number) ?? ''}
+                            onChange={(e) => onAnswer(field.id, Number(e.target.value))}
                             placeholder={field.placeholder || '0'}
                             className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#0F162A]/40"
                           />
@@ -756,8 +942,8 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
                           <input
                             type="date"
                             required={field.required}
-                            value={(customAnswers[field.id] as string) || ''}
-                            onChange={(e) => handleCustomAnswerChange(field.id, e.target.value)}
+                            value={(answersMap[field.id] as string) || ''}
+                            onChange={(e) => onAnswer(field.id, e.target.value)}
                             className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#0F162A]/40"
                           />
                         )}
@@ -765,8 +951,8 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
                         {(field.type === 'dropdown' || field.type === 'select') && (
                           <select
                             required={field.required}
-                            value={(customAnswers[field.id] as string) || ''}
-                            onChange={(e) => handleCustomAnswerChange(field.id, e.target.value)}
+                            value={(answersMap[field.id] as string) || ''}
+                            onChange={(e) => onAnswer(field.id, e.target.value)}
                             className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs sm:text-sm font-medium bg-white focus:outline-none focus:ring-2 focus:ring-[#0F162A]/40"
                           >
                             <option value="">Select an option...</option>
@@ -784,10 +970,10 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
                               <label key={i} className="flex items-center space-x-2 text-xs text-slate-800 cursor-pointer">
                                 <input
                                   type="radio"
-                                  name={`mc-${field.id}`}
+                                  name={`mc-${travelerIdx}-${field.id}`}
                                   required={field.required}
-                                  checked={customAnswers[field.id] === opt}
-                                  onChange={() => handleCustomAnswerChange(field.id, opt)}
+                                  checked={answersMap[field.id] === opt}
+                                  onChange={() => onAnswer(field.id, opt)}
                                   className="w-3.5 h-3.5 text-slate-900"
                                 />
                                 <span>{opt}</span>
@@ -799,15 +985,15 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
                         {field.type === 'checkboxes' && (
                           <div className="space-y-1.5 pt-1">
                             {field.options?.map((opt, i) => {
-                              const selected = Array.isArray(customAnswers[field.id])
-                                ? (customAnswers[field.id] as string[]).includes(opt)
+                              const selected = Array.isArray(answersMap[field.id])
+                                ? (answersMap[field.id] as string[]).includes(opt)
                                 : false;
                               return (
                                 <label key={i} className="flex items-center space-x-2 text-xs text-slate-800 cursor-pointer">
                                   <input
                                     type="checkbox"
                                     checked={selected}
-                                    onChange={() => handleMultiCheckboxToggle(field.id, opt)}
+                                    onChange={() => onToggleMulti(field.id, opt)}
                                     className="w-3.5 h-3.5 rounded border-slate-300 text-slate-900"
                                   />
                                   <span>{opt}</span>
@@ -819,21 +1005,15 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
 
                         {field.type === 'file_upload' && (
                           <div className="pt-1">
-                            {fileUploads[field.id] ? (
+                            {uploadsMap[field.id] ? (
                               <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-white border border-emerald-200 text-xs">
                                 <span className="flex items-center space-x-1.5 text-emerald-800 font-medium truncate">
                                   <FileText className="w-3.5 h-3.5 shrink-0" />
-                                  <span className="truncate">{fileUploads[field.id].fileName}</span>
+                                  <span className="truncate">{uploadsMap[field.id].fileName}</span>
                                 </span>
                                 <button
                                   type="button"
-                                  onClick={() =>
-                                    setFileUploads((prev) => {
-                                      const next = { ...prev };
-                                      delete next[field.id];
-                                      return next;
-                                    })
-                                  }
+                                  onClick={() => onRemoveFile(field.id)}
                                   className="text-slate-400 hover:text-rose-600 p-0.5"
                                 >
                                   <X className="w-3.5 h-3.5" />
@@ -843,7 +1023,7 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
                               <input
                                 type="file"
                                 accept="image/jpeg,image/png,image/webp,application/pdf"
-                                onChange={(e) => void handleFieldFileSelect(field.id, e.target.files?.[0])}
+                                onChange={(e) => void onSelectFile(field.id, e.target.files?.[0])}
                                 className="block w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-slate-900 file:text-white hover:file:bg-slate-800 cursor-pointer"
                               />
                             )}
@@ -855,8 +1035,8 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
                             <input
                               type="checkbox"
                               required={field.required}
-                              checked={Boolean(customAnswers[field.id])}
-                              onChange={(e) => handleCustomAnswerChange(field.id, e.target.checked)}
+                              checked={Boolean(answersMap[field.id])}
+                              onChange={(e) => onAnswer(field.id, e.target.checked)}
                               className="w-4 h-4 mt-0.5 rounded border-slate-300 text-slate-900"
                             />
                             <span className="text-xs text-slate-800 leading-snug">
@@ -867,8 +1047,168 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
                       </div>
                     ))}
                   </div>
-                </div>
-              )}
+                );
+
+                return (
+                  <>
+                    <div className="bg-slate-50/80 p-4 rounded-2xl border border-slate-200/80 space-y-3.5">
+                      <div className="flex items-center justify-between pb-1 border-b border-slate-200">
+                        <h4 className="text-xs font-bold text-[#0F162A] uppercase tracking-wider">
+                          {safeParticipants > 1
+                            ? 'Traveler 1 — Registration Questionnaire'
+                            : 'Registration Questionnaire'}
+                        </h4>
+                        <span className="text-[10px] font-mono text-slate-500">
+                          Form v{activeTrip.activeFormVersionNumber ?? 1}
+                        </span>
+                      </div>
+
+                      {renderFieldsList(
+                        activeTrip.customFields,
+                        customAnswers,
+                        fileUploads,
+                        0,
+                        handleCustomAnswerChange,
+                        handleMultiCheckboxToggle,
+                        handleFieldFileSelect,
+                        (fieldId) =>
+                          setFileUploads((prev) => {
+                            const next = { ...prev };
+                            delete next[fieldId];
+                            return next;
+                          })
+                      )}
+                    </div>
+
+                    {safeParticipants > 1 &&
+                      guestTravelers.slice(0, safeParticipants - 1).map((guest, gIdx) => (
+                        <div
+                          key={`guest-traveler-${gIdx + 2}`}
+                          className="bg-slate-50/90 p-4 rounded-2xl border border-slate-200 space-y-3.5"
+                        >
+                          <div className="flex items-center justify-between pb-2 border-b border-slate-200">
+                            <h4 className="text-xs font-bold text-[#0F162A] uppercase tracking-wider">
+                              Traveler {gIdx + 2} Details
+                            </h4>
+                            <span className="text-[11px] text-slate-500 font-medium">
+                              Required for group registration
+                            </span>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div className="sm:col-span-2">
+                              <label className="block text-xs font-semibold text-[#0F162A] mb-1 uppercase tracking-wider">
+                                Full Name *
+                              </label>
+                              <input
+                                type="text"
+                                required
+                                value={guest.name}
+                                onChange={(e) => updateGuestField(gIdx, 'name', e.target.value)}
+                                placeholder={`Traveler ${gIdx + 2} full name`}
+                                className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#0F162A]/40"
+                              />
+                            </div>
+
+                            <div>
+                              <label className="block text-xs font-semibold text-[#0F162A] mb-1 uppercase tracking-wider">
+                                Phone / WhatsApp *
+                              </label>
+                              <input
+                                type="tel"
+                                required
+                                value={guest.phoneNumber}
+                                onChange={(e) =>
+                                  updateGuestField(gIdx, 'phoneNumber', e.target.value)
+                                }
+                                placeholder="+92 300 1234567"
+                                className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#0F162A]/40"
+                              />
+                            </div>
+
+                            <div>
+                              <label className="block text-xs font-semibold text-[#0F162A] mb-1 uppercase tracking-wider">
+                                Email Address (Optional)
+                              </label>
+                              <input
+                                type="email"
+                                value={guest.email}
+                                onChange={(e) => updateGuestField(gIdx, 'email', e.target.value)}
+                                placeholder="traveler@domain.com"
+                                className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#0F162A]/40"
+                              />
+                            </div>
+                          </div>
+
+                          {renderFieldsList(
+                            activeTrip.customFields!,
+                            guest.customAnswers,
+                            guest.fileUploads,
+                            gIdx + 1,
+                            (fid, val) => updateGuestCustomAnswer(gIdx, fid, val),
+                            (fid, opt) => toggleGuestMultiCheckbox(gIdx, fid, opt),
+                            (fid, file) => handleGuestFieldFileSelect(gIdx, fid, file),
+                            (fid) => removeGuestFile(gIdx, fid)
+                          )}
+                        </div>
+                      ))}
+                  </>
+                );
+              })()}
+
+              {/* Guest Travelers Contact Cards when trip has NO custom questions */}
+              {(!activeTrip.customFields || activeTrip.customFields.length === 0) &&
+                safeParticipants > 1 &&
+                guestTravelers.slice(0, safeParticipants - 1).map((guest, gIdx) => (
+                  <div
+                    key={`guest-only-${gIdx + 2}`}
+                    className="bg-slate-50/90 p-4 rounded-2xl border border-slate-200 space-y-3"
+                  >
+                    <h4 className="text-xs font-bold text-[#0F162A] uppercase tracking-wider pb-1 border-b border-slate-200">
+                      Traveler {gIdx + 2} Details
+                    </h4>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="sm:col-span-2">
+                        <label className="block text-xs font-semibold text-[#0F162A] mb-1 uppercase tracking-wider">
+                          Full Name *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={guest.name}
+                          onChange={(e) => updateGuestField(gIdx, 'name', e.target.value)}
+                          placeholder={`Traveler ${gIdx + 2} full name`}
+                          className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#0F162A]/40"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-[#0F162A] mb-1 uppercase tracking-wider">
+                          Phone / WhatsApp *
+                        </label>
+                        <input
+                          type="tel"
+                          required
+                          value={guest.phoneNumber}
+                          onChange={(e) => updateGuestField(gIdx, 'phoneNumber', e.target.value)}
+                          placeholder="+92 300 1234567"
+                          className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#0F162A]/40"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-[#0F162A] mb-1 uppercase tracking-wider">
+                          Email Address (Optional)
+                        </label>
+                        <input
+                          type="email"
+                          value={guest.email}
+                          onChange={(e) => updateGuestField(gIdx, 'email', e.target.value)}
+                          placeholder="traveler@domain.com"
+                          className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#0F162A]/40"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                ))}
 
               {/* Payment Instructions & Optional/Required Receipt Upload */}
               {(activeTrip.paymentInstructions || receiptEnabled) && (

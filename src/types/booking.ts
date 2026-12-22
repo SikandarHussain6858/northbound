@@ -6,9 +6,12 @@ export type PaymentMethod = 'Cash' | 'Bank Transfer';
 
 export interface Participant {
   name: string;
+  phoneNumber?: string;
+  email?: string;
   age?: number;
   gender?: string;
   cnicOrPassport?: string;
+  customAnswers?: CustomAnswer[];
 }
 
 export interface PaymentDetails {

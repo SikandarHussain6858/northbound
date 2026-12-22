@@ -2,7 +2,8 @@ import ExcelJS from 'exceljs';
 import {
   EXCEL_CORE_COLUMNS,
   type Booking,
-  type ExcelCoreColumnId
+  type ExcelCoreColumnId,
+  type Participant
 } from '../../src/types/booking.js';
 import type { Trip } from '../../src/types/trip.js';
 
@@ -39,6 +40,8 @@ interface CustomColumnMeta {
 
 interface RowContext {
   booking: Booking;
+  participant?: Participant;
+  isGuestRow?: boolean;
   answerByKey: Map<string, string>;
   policySummary: string;
   notesSummary: string;
@@ -137,6 +140,15 @@ export async function buildRegistrationsWorkbookBuffer(
         : `label:${label.trim().toLowerCase()}`;
       ensureCustomCol(key, label, ans.fieldId);
     }
+    for (const p of b.participants ?? []) {
+      for (const ans of p.customAnswers ?? []) {
+        const label = ans.label || ans.fieldId;
+        const key = singleTrip
+          ? `id:${ans.fieldId}`
+          : `label:${label.trim().toLowerCase()}`;
+        ensureCustomCol(key, label, ans.fieldId);
+      }
+    }
   }
 
   const coreValueGetters: Record<ExcelCoreColumnId, (ctx: RowContext) => string | number> = {
@@ -144,12 +156,18 @@ export async function buildRegistrationsWorkbookBuffer(
     status: ({ booking: b }) => String(b.bookingStatus),
     submitted_at: ({ booking: b }) => formatSubmissionDate(b.bookingDate),
     trip: ({ booking: b }) => String(b.tripTitle),
-    customer_name: ({ booking: b }) => String(b.customerName),
-    phone: ({ booking: b }) => String(b.phoneNumber),
-    email: ({ booking: b }) => String(b.email),
-    participants: ({ booking: b }) => Number(b.numberOfParticipants || 1),
-    total_amount: ({ booking: b }) => Number(b.totalBookingAmount || 0),
-    discount_applied: ({ booking: b }) => {
+    customer_name: ({ booking: b, participant, isGuestRow }) =>
+      isGuestRow && participant ? String(participant.name) : String(b.customerName),
+    phone: ({ booking: b, participant, isGuestRow }) =>
+      isGuestRow && participant ? String(participant.phoneNumber || '') : String(b.phoneNumber),
+    email: ({ booking: b, participant, isGuestRow }) =>
+      isGuestRow && participant ? String(participant.email || '') : String(b.email),
+    participants: ({ booking: b, isGuestRow }) =>
+      isGuestRow ? '' : Number(b.numberOfParticipants || 1),
+    total_amount: ({ booking: b, isGuestRow }) =>
+      isGuestRow ? '' : Number(b.totalBookingAmount || 0),
+    discount_applied: ({ booking: b, isGuestRow }) => {
+      if (isGuestRow) return '';
       const bd = b.pricingBreakdown;
       if (!bd || bd.totalDiscount <= 0 || bd.appliedDiscounts.length === 0) return '';
       const labels = bd.appliedDiscounts.map((d) => d.label).join(' + ');
@@ -239,15 +257,9 @@ export async function buildRegistrationsWorkbookBuffer(
   // Track max width per column for clean auto-sizing
   const colWidths = allHeaders.map((h) => Math.max(12, Math.min(42, h.length + 4)));
 
-  for (const b of bookings) {
-    const answerByKey = new Map<string, string>();
-    for (const ans of b.customAnswers ?? []) {
-      const key = singleTrip
-        ? `id:${ans.fieldId}`
-        : `label:${(ans.label || ans.fieldId).trim().toLowerCase()}`;
-      answerByKey.set(key, formatCustomAnswerValue(ans));
-    }
+  let totalEmittedRows = 0;
 
+  for (const b of bookings) {
     const policyAcks = b.policyAcknowledgements ?? [];
     const policySummary =
       policyAcks.length > 0
@@ -258,27 +270,65 @@ export async function buildRegistrationsWorkbookBuffer(
       .map((n) => `${n.author}: ${n.content}`)
       .join(' | ');
 
-    const ctx: RowContext = {
-      booking: b,
-      answerByKey,
-      policySummary,
-      notesSummary
+    const buildAnswerMap = (answers?: NonNullable<Booking['customAnswers']>) => {
+      const map = new Map<string, string>();
+      for (const ans of answers ?? []) {
+        const key = singleTrip
+          ? `id:${ans.fieldId}`
+          : `label:${(ans.label || ans.fieldId).trim().toLowerCase()}`;
+        map.set(key, formatCustomAnswerValue(ans));
+      }
+      return map;
     };
 
-    const rowValues: Array<string | number> = activeColumns.map((col) => col.getValue(ctx));
+    const hasDetailedGuests =
+      (b.participants?.length ?? 0) > 1 &&
+      b.participants
+        .slice(1)
+        .some((p) =>
+          Boolean(p.phoneNumber || p.email || (p.customAnswers && p.customAnswers.length > 0))
+        );
 
-    const row = sheet.addRow(rowValues);
-    row.eachCell((cell, colNumber) => {
-      if (activeColumns[colNumber - 1]?.isText) {
-        cell.numFmt = '@';
-      }
-      cell.alignment = { vertical: 'top', horizontal: 'left', wrapText: true };
-      const valStr = String(cell.value ?? '');
-      const idx = colNumber - 1;
-      if (idx >= 0 && idx < colWidths.length) {
-        colWidths[idx] = Math.max(colWidths[idx], Math.min(42, valStr.length + 3));
-      }
-    });
+    const emitRow = (ctx: RowContext) => {
+      const rowValues: Array<string | number> = activeColumns.map((col) => col.getValue(ctx));
+      const row = sheet.addRow(rowValues);
+      totalEmittedRows++;
+      row.eachCell((cell, colNumber) => {
+        if (activeColumns[colNumber - 1]?.isText) {
+          cell.numFmt = '@';
+        }
+        cell.alignment = { vertical: 'top', horizontal: 'left', wrapText: true };
+        const valStr = String(cell.value ?? '');
+        const idx = colNumber - 1;
+        if (idx >= 0 && idx < colWidths.length) {
+          colWidths[idx] = Math.max(colWidths[idx], Math.min(42, valStr.length + 3));
+        }
+      });
+    };
+
+    if (hasDetailedGuests) {
+      b.participants.forEach((participant, pIdx) => {
+        const answers =
+          pIdx === 0 && (!participant.customAnswers || participant.customAnswers.length === 0)
+            ? b.customAnswers
+            : participant.customAnswers;
+        emitRow({
+          booking: b,
+          participant,
+          isGuestRow: pIdx > 0,
+          answerByKey: buildAnswerMap(answers),
+          policySummary,
+          notesSummary
+        });
+      });
+    } else {
+      emitRow({
+        booking: b,
+        answerByKey: buildAnswerMap(b.customAnswers),
+        policySummary,
+        notesSummary
+      });
+    }
   }
 
   colWidths.forEach((w, idx) => {
@@ -288,7 +338,7 @@ export async function buildRegistrationsWorkbookBuffer(
   if (allHeaders.length > 0) {
     sheet.autoFilter = {
       from: { row: 1, column: 1 },
-      to: { row: Math.max(1, bookings.length + 1), column: allHeaders.length }
+      to: { row: Math.max(1, totalEmittedRows + 1), column: allHeaders.length }
     };
   }
 

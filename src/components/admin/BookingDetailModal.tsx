@@ -460,6 +460,84 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
             )}
           </div>
 
+          {/* Group Travelers Breakdown (when 2+ travelers) */}
+          {booking.participants && booking.participants.length > 1 && (
+            <div className="bg-slate-50/80 p-5 rounded-2xl border border-slate-200/80 space-y-3">
+              <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center space-x-1.5">
+                <Users className="w-4 h-4 text-slate-700" />
+                <span>Group Travelers ({booking.participants.length})</span>
+              </h4>
+              <div className="space-y-3">
+                {booking.participants.map((p, pIdx) => {
+                  const pAnswers =
+                    pIdx === 0 && (!p.customAnswers || p.customAnswers.length === 0)
+                      ? booking.customAnswers || []
+                      : p.customAnswers || [];
+                  const pPhone = pIdx === 0 ? p.phoneNumber || booking.phoneNumber : p.phoneNumber;
+                  const pEmail = pIdx === 0 ? p.email || booking.email : p.email;
+                  return (
+                    <div
+                      key={`participant-detail-${pIdx}`}
+                      className="bg-white p-4 rounded-xl border border-slate-200/80 space-y-2.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
+                        <div className="flex items-center space-x-2">
+                          <span className="px-2 py-0.5 rounded-full bg-slate-900 text-white text-[10px] font-bold uppercase tracking-wider">
+                            {pIdx === 0 ? 'Traveler 1 · Lead' : `Traveler ${pIdx + 1}`}
+                          </span>
+                          <span className="font-bold text-sm text-slate-900">{p.name}</span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
+                          {pPhone && <span className="font-mono">{pPhone}</span>}
+                          {pEmail && <span>{pEmail}</span>}
+                        </div>
+                      </div>
+
+                      {pAnswers.length > 0 && (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                          {pAnswers.map((ans, aIdx) => (
+                            <div key={aIdx} className="bg-slate-50/70 p-2.5 rounded-lg border border-slate-100">
+                              <span className="text-[11px] font-semibold text-slate-500 block">
+                                {ans.label}
+                              </span>
+                              {ans.fileUrl ? (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void handleDownloadProtectedFile(
+                                      ans.fileUrl!,
+                                      ans.fileName || `traveler-${pIdx + 1}-upload-${aIdx + 1}`
+                                    )
+                                  }
+                                  className="inline-flex items-center space-x-1 text-xs font-semibold text-indigo-700 hover:underline mt-0.5"
+                                >
+                                  <Download className="w-3 h-3" />
+                                  <span>{ans.fileName || 'Download File'}</span>
+                                </button>
+                              ) : Array.isArray(ans.value) ? (
+                                <span className="font-medium text-slate-900">
+                                  {ans.value.length > 0 ? ans.value.join(', ') : 'None selected'}
+                                </span>
+                              ) : typeof ans.value === 'boolean' ? (
+                                <span className={ans.value ? 'text-emerald-700 font-semibold' : 'text-slate-400'}>
+                                  {ans.value ? '✓ Yes' : 'No'}
+                                </span>
+                              ) : (
+                                <span className="font-medium text-slate-900">
+                                  {ans.value || <span className="text-slate-400 italic">Not provided</span>}
+                                </span>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {/* Historical Form Responses */}
           {booking.customAnswers && booking.customAnswers.length > 0 && (
             <div className="bg-slate-50/80 p-5 rounded-2xl border border-slate-100 space-y-3">
