@@ -20,7 +20,8 @@ export type CampaignTemplateType =
   | 'trip_launch'
   | 'last_call'
   | 'past_trip_story'
-  | 'custom_announcement';
+  | 'custom_announcement'
+  | 'custom_email';
 
 export interface EmailCampaignRecord {
   id: string;

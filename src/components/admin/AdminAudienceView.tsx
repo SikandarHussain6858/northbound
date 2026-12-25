@@ -31,7 +31,8 @@ const TEMPLATE_LABELS: Record<string, string> = {
   trip_launch: 'Trip Launch',
   last_call: 'Last Few Seats',
   past_trip_story: 'Past Trip Story',
-  custom_announcement: 'Announcement'
+  custom_announcement: 'Announcement',
+  custom_email: 'Custom Email'
 };
 
 export const AdminAudienceView: React.FC = () => {

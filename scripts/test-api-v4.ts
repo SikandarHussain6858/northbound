@@ -234,6 +234,65 @@ async function run(): Promise<void> {
     assert.equal(afterResubData.recipientsCount, 1);
     console.log('✓ GET /api/unsubscribe & POST /api/unsubscribe/resubscribe verified');
 
+    // 10. Custom email mode validation, personalization, and dispatch
+    const customInvalidRes = await fetch(`${baseUrl}/admin/campaigns/send`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        templateType: 'custom_email',
+        segment: 'newsletter'
+      })
+    });
+    assert.equal(customInvalidRes.status, 400);
+
+    const customPreviewRes = await fetch(`${baseUrl}/admin/campaigns/preview`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        templateType: 'custom_email',
+        segment: 'newsletter',
+        subject: 'Hello {{name}}',
+        customMessage: 'Hi {{name}}, custom note <script>x</script>'
+      })
+    });
+    assert.equal(customPreviewRes.status, 200);
+    const customPreviewData = (await customPreviewRes.json()) as {
+      subject: string;
+      html: string;
+      text: string;
+      recipientsCount: number;
+    };
+    assert.equal(customPreviewData.subject, 'Hello Explorer');
+    assert.ok(customPreviewData.html.includes('Hi Explorer, custom note &lt;script&gt;x&lt;/script&gt;'));
+    assert.ok(!customPreviewData.html.includes('Assalam-o-Alaikum <strong>'));
+    assert.ok(!customPreviewData.text.includes('Assalam-o-Alaikum'));
+    assert.ok(!customPreviewData.html.includes('<h1'));
+    assert.ok(!customPreviewData.html.includes('Explore Northbound'));
+    assert.equal(customPreviewData.recipientsCount, 1);
+
+    const customSendRes = await fetch(`${baseUrl}/admin/campaigns/send`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        templateType: 'custom_email',
+        segment: 'newsletter',
+        subject: 'Custom Update for {{name}}',
+        customMessage: 'Direct custom message to our newsletter subscribers.'
+      })
+    });
+    assert.equal(customSendRes.status, 200);
+    const customSendData = (await customSendRes.json()) as { ok: boolean; sentCount: number };
+    assert.equal(customSendData.ok, true);
+    assert.equal(customSendData.sentCount, 1);
+
+    const historyAfterCustomRes = await fetch(`${baseUrl}/admin/campaigns`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    const historyAfterCustom = ((await historyAfterCustomRes.json()) as { campaigns: Array<{ templateType: string }> }).campaigns;
+    assert.equal(historyAfterCustom.length, historyBefore + 2);
+    assert.equal(historyAfterCustom[0].templateType, 'custom_email');
+    console.log('✓ custom_email validation, {{name}} personalization, and dispatch verified');
+
     console.log('\nAll Version 4 API integration tests passed!');
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));

@@ -460,7 +460,8 @@ const VALID_CAMPAIGN_TEMPLATES: CampaignTemplateType[] = [
   'trip_launch',
   'last_call',
   'past_trip_story',
-  'custom_announcement'
+  'custom_announcement',
+  'custom_email'
 ];
 
 interface PreparedCampaign {
@@ -561,6 +562,13 @@ export function createAdminCampaignsRouter(db: AppDatabase): Router {
         res.status(prepared.error?.status || 400).json({ error: prepared.error?.message || 'Invalid campaign payload.' });
         return;
       }
+      if (
+        prepared.data.templateType === 'custom_email' &&
+        (!prepared.data.subject || !prepared.data.customMessage)
+      ) {
+        res.status(400).json({ error: 'Custom email requires both a subject and a message body.' });
+        return;
+      }
 
       const data = prepared.data;
       const settings = await getCompanySettings(db);
@@ -600,6 +608,13 @@ export function createAdminCampaignsRouter(db: AppDatabase): Router {
       const prepared = await prepareCampaignPayload(db, body);
       if (prepared.error || !prepared.data) {
         res.status(prepared.error?.status || 400).json({ error: prepared.error?.message || 'Invalid campaign payload.' });
+        return;
+      }
+      if (
+        prepared.data.templateType === 'custom_email' &&
+        (!prepared.data.subject || !prepared.data.customMessage)
+      ) {
+        res.status(400).json({ error: 'Custom email requires both a subject and a message body.' });
         return;
       }
 
@@ -768,6 +783,13 @@ export function createAdminCampaignsRouter(db: AppDatabase): Router {
       const prepared = await prepareCampaignPayload(db, (req.body ?? {}) as Record<string, unknown>);
       if (prepared.error || !prepared.data) {
         res.status(prepared.error?.status || 400).json({ error: prepared.error?.message || 'Invalid campaign payload.' });
+        return;
+      }
+      if (
+        prepared.data.templateType === 'custom_email' &&
+        (!prepared.data.subject || !prepared.data.customMessage)
+      ) {
+        res.status(400).json({ error: 'Custom email requires both a subject and a message body.' });
         return;
       }
 

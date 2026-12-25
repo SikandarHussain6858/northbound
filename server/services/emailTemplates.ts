@@ -8,7 +8,8 @@ export type CampaignTemplateType =
   | 'trip_launch'
   | 'last_call'
   | 'past_trip_story'
-  | 'custom_announcement';
+  | 'custom_announcement'
+  | 'custom_email';
 
 export interface RenderedEmail {
   subject: string;
@@ -258,12 +259,16 @@ function renderEmailLayout(opts: LayoutOptions): string {
     ? `<p style="margin:12px 0 0 0;font-size:11px;color:#94A3B8;line-height:1.5;">You are receiving this email because you subscribed or traveled with ${companyName}. <a href="${escapeHtml(opts.unsubscribeUrl)}" style="color:#64748B;text-decoration:underline;">Unsubscribe in one click</a>.</p>`
     : '';
 
+  const headlineHtml = opts.headline
+    ? `<h1 style="margin:0 0 14px 0;font-family:Georgia,'Times New Roman',serif;font-size:24px;line-height:1.25;color:#0F162A;">${escapeHtml(opts.headline)}</h1>`
+    : '';
+
   return `<!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>${escapeHtml(opts.headline)}</title>
+    <title>${escapeHtml(opts.headline || opts.settings.companyName || 'Northbound by HBR')}</title>
   </head>
   <body style="margin:0;padding:0;background-color:#F1F5F9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0F162A;">
     <div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;">${preheaderSafe}&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;</div>
@@ -289,7 +294,7 @@ function renderEmailLayout(opts: LayoutOptions): string {
             <tr>
               <td style="padding:28px 28px 24px 28px;">
                 ${eyebrowHtml}
-                <h1 style="margin:0 0 14px 0;font-family:Georgia,'Times New Roman',serif;font-size:24px;line-height:1.25;color:#0F162A;">${escapeHtml(opts.headline)}</h1>
+                ${headlineHtml}
                 ${opts.bodyHtml}
                 ${ctaSection}
               </td>
@@ -673,6 +678,49 @@ export function buildCampaignEmail(input: CampaignRenderInput): RenderedEmail {
       ? recipientName.split(' ')[0]
       : 'Explorer';
   const unsubscribeUrl = input.unsubscribeUrl || buildUnsubscribeUrl(recipientEmail);
+
+  if (templateType === 'custom_email') {
+    const personalize = (s: string) => s.replace(/\{\{\s*name\s*\}\}/gi, firstName);
+    const subject = personalize(input.subject?.trim() || `Message from ${companyName}`);
+    const headline = input.headline?.trim() ? personalize(input.headline.trim()) : '';
+    const eyebrow = input.eyebrow?.trim() || undefined;
+    const rawMessage = input.customMessage?.trim() || '';
+    const message = rawMessage ? personalize(rawMessage) : '';
+    const preheader =
+      input.preheader?.trim() ||
+      (message ? message.replace(/\s+/g, ' ').slice(0, 120) : `Message from ${companyName}`);
+    const ctaLabel = input.ctaLabel?.trim() || '';
+    const ctaUrl = safeHref(input.ctaUrl?.trim()) || toAbsoluteUrl(input.ctaUrl?.trim()) || '';
+    const primaryCta =
+      ctaLabel && ctaUrl ? { label: ctaLabel, url: ctaUrl, tone: 'navy' as const } : undefined;
+    const bodyHtml = message
+      ? renderParagraphs(message)
+      : '<p style="margin:0;font-size:15px;line-height:1.65;color:#94A3B8;font-style:italic;">Your custom email message will appear here...</p>';
+
+    const html = renderEmailLayout({
+      preheader,
+      settings,
+      eyebrow,
+      eyebrowTone: 'navy',
+      headline,
+      heroImage: toAbsoluteUrl(input.heroImage),
+      heroAlt: headline || companyName,
+      bodyHtml,
+      primaryCta,
+      unsubscribeUrl
+    });
+
+    const text = [
+      headline,
+      message,
+      primaryCta ? `${primaryCta.label}: ${primaryCta.url}` : '',
+      `Unsubscribe: ${unsubscribeUrl}`
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    return { subject, preheader, html, text };
+  }
 
   const tripUrl = trip?.id
     ? `${publicUrl}/?trip=${encodeURIComponent(trip.id)}`

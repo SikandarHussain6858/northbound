@@ -13,7 +13,8 @@ import {
   Users,
   CheckCircle2,
   AlertCircle,
-  Loader2
+  Loader2,
+  PenLine
 } from 'lucide-react';
 import {
   api,
@@ -84,6 +85,7 @@ export const CampaignComposerModal: React.FC<CampaignComposerModalProps> = ({
   const adminUser = authService.getAdminUser();
 
   const [templateType, setTemplateType] = useState<CampaignTemplateType>('trip_launch');
+  const [lastPreset, setLastPreset] = useState<CampaignTemplateType>('trip_launch');
   const [segment, setSegment] = useState<'all' | 'travelers' | 'newsletter' | 'opted_in'>('all');
   const [destination, setDestination] = useState('');
   const [tripId, setTripId] = useState('');
@@ -211,9 +213,12 @@ export const CampaignComposerModal: React.FC<CampaignComposerModalProps> = ({
 
   const handleSelectPreset = (nextType: CampaignTemplateType) => {
     setTemplateType(nextType);
+    if (nextType !== 'custom_email') {
+      setLastPreset(nextType);
+    }
     setConfirmingSend(false);
     setSendError('');
-    // Clear overrides so the new preset's smart defaults shine in preview
+    // Clear overrides so the new preset's smart defaults or blank custom composer shine in preview
     setSubject('');
     setPreheader('');
     setEyebrow('');
@@ -222,6 +227,9 @@ export const CampaignComposerModal: React.FC<CampaignComposerModalProps> = ({
     setCtaLabel('');
     setCtaUrl('');
   };
+
+  const isCustomEmail = templateType === 'custom_email';
+  const customEmailIncomplete = isCustomEmail && (!subject.trim() || !customMessage.trim());
 
   const handleSendTest = async () => {
     if (sendingTest) return;
@@ -301,36 +309,73 @@ export const CampaignComposerModal: React.FC<CampaignComposerModalProps> = ({
         <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 overflow-hidden">
           {/* Left: Controls */}
           <div className="lg:col-span-5 overflow-y-auto p-5 space-y-5 border-b lg:border-b-0 lg:border-r border-slate-200 bg-slate-50/60">
-            {/* 1. Preset Selector */}
+            {/* 1. Mode & Preset Selector */}
             <div>
               <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-2">
-                1. Choose Campaign Template
+                1. Email Mode
               </label>
-              <div className="grid grid-cols-2 gap-2">
-                {PRESETS.map((p) => {
-                  const active = templateType === p.id;
-                  return (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => handleSelectPreset(p.id)}
-                      className={`p-3 rounded-xl border text-left transition-all ${
-                        active
-                          ? 'bg-[#0F162A] text-white border-[#0F162A] shadow-xs'
-                          : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
-                      }`}
-                    >
-                      <div className="flex items-center space-x-2 font-semibold text-xs">
-                        {p.icon}
-                        <span>{p.label}</span>
-                      </div>
-                      <p className={`text-[11px] mt-1 ${active ? 'text-slate-300' : 'text-slate-500'}`}>
-                        {p.subtitle}
-                      </p>
-                    </button>
-                  );
-                })}
+              <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-200/70 mb-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isCustomEmail) {
+                      handleSelectPreset(lastPreset === 'custom_email' ? 'trip_launch' : lastPreset);
+                    }
+                  }}
+                  className={`inline-flex items-center justify-center space-x-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-all ${
+                    !isCustomEmail
+                      ? 'bg-white text-[#0F162A] shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Readymade Drafts</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!isCustomEmail) {
+                      handleSelectPreset('custom_email');
+                    }
+                  }}
+                  className={`inline-flex items-center justify-center space-x-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-all ${
+                    isCustomEmail
+                      ? 'bg-[#0F162A] text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <PenLine className="w-3.5 h-3.5" />
+                  <span>Write Custom Email</span>
+                </button>
               </div>
+
+              {!isCustomEmail && (
+                <div className="grid grid-cols-2 gap-2">
+                  {PRESETS.map((p) => {
+                    const active = templateType === p.id;
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => handleSelectPreset(p.id)}
+                        className={`p-3 rounded-xl border text-left transition-all ${
+                          active
+                            ? 'bg-[#0F162A] text-white border-[#0F162A] shadow-xs'
+                            : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
+                        }`}
+                      >
+                        <div className="flex items-center space-x-2 font-semibold text-xs">
+                          {p.icon}
+                          <span>{p.label}</span>
+                        </div>
+                        <p className={`text-[11px] mt-1 ${active ? 'text-slate-300' : 'text-slate-500'}`}>
+                          {p.subtitle}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             {/* 2. Target Audience */}
@@ -414,7 +459,108 @@ export const CampaignComposerModal: React.FC<CampaignComposerModalProps> = ({
               </div>
             )}
 
-            {/* 4. Copy & CTA Overrides */}
+            {/* 4. Copy / Custom Email Composer */}
+            {isCustomEmail ? (
+              <div className="bg-white p-3.5 rounded-2xl border border-slate-200 space-y-3">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  3. Compose Custom Email
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Email Subject <span className="text-rose-600">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={subject}
+                    onChange={(e) => setSubject(e.target.value)}
+                    placeholder="e.g. Important Update for Our Travelers"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs text-slate-800"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Email Body <span className="text-rose-600">*</span>
+                  </label>
+                  <textarea
+                    rows={8}
+                    value={customMessage}
+                    onChange={(e) => setCustomMessage(e.target.value)}
+                    placeholder="Write your full email message here..."
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs text-slate-800"
+                  />
+                  <p className="text-[11px] text-slate-400 mt-1">
+                    Use <code className="px-1 py-0.5 rounded bg-slate-100 text-slate-600">{'{{name}}'}</code> to insert each recipient&apos;s first name.
+                  </p>
+                </div>
+
+                <div className="pt-2 border-t border-slate-100 space-y-3">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                    Optional Enhancements
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Headline
+                      </label>
+                      <input
+                        type="text"
+                        value={headline}
+                        onChange={(e) => setHeadline(e.target.value)}
+                        placeholder="Optional title above your message"
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs text-slate-800"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Inbox Preview Text
+                      </label>
+                      <input
+                        type="text"
+                        value={preheader}
+                        onChange={(e) => setPreheader(e.target.value)}
+                        placeholder="Short inbox snippet..."
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs text-slate-800"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          Button Label
+                        </label>
+                        <input
+                          type="text"
+                          value={ctaLabel}
+                          onChange={(e) => setCtaLabel(e.target.value)}
+                          placeholder="e.g. View Details"
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs text-slate-800"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          Button Link
+                        </label>
+                        <input
+                          type="text"
+                          value={ctaUrl}
+                          onChange={(e) => setCtaUrl(e.target.value)}
+                          placeholder="https://... or /?trip=..."
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs text-slate-800"
+                        />
+                      </div>
+                    </div>
+                    <p className="text-[11px] text-slate-400 mt-1">
+                      Button is only added if both label and link are filled.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            ) : (
             <div className="bg-white p-3.5 rounded-2xl border border-slate-200 space-y-3">
               <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
                 3. Customize Copy (Optional Overrides)
@@ -513,6 +659,7 @@ export const CampaignComposerModal: React.FC<CampaignComposerModalProps> = ({
                 </div>
               </div>
             </div>
+            )}
           </div>
 
           {/* Right: Live Preview */}
@@ -593,7 +740,7 @@ export const CampaignComposerModal: React.FC<CampaignComposerModalProps> = ({
             <button
               type="button"
               onClick={handleSendTest}
-              disabled={sendingTest || Boolean(previewError)}
+              disabled={sendingTest || Boolean(previewError) || customEmailIncomplete}
               className="px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 disabled:opacity-50"
             >
               {sendingTest ? 'Sending Test...' : 'Send Test Email'}
@@ -616,6 +763,11 @@ export const CampaignComposerModal: React.FC<CampaignComposerModalProps> = ({
 
           {/* Live Send */}
           <div className="flex flex-wrap items-center gap-2 justify-end">
+            {customEmailIncomplete && (
+              <span className="text-xs text-slate-500">
+                Enter subject &amp; email body to send
+              </span>
+            )}
             {sendError && <span className="text-xs text-rose-700 font-medium">{sendError}</span>}
 
             {confirmingSend ? (
@@ -645,7 +797,7 @@ export const CampaignComposerModal: React.FC<CampaignComposerModalProps> = ({
               <button
                 type="button"
                 onClick={() => setConfirmingSend(true)}
-                disabled={recipientsCount === 0 || Boolean(previewError)}
+                disabled={recipientsCount === 0 || Boolean(previewError) || customEmailIncomplete}
                 className="inline-flex items-center space-x-2 px-4 py-2.5 rounded-xl bg-[#0F162A] hover:bg-[#1E293B] text-white text-xs font-semibold disabled:opacity-50"
               >
                 <Send className="w-3.5 h-3.5" />

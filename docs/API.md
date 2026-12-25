@@ -103,7 +103,7 @@
 - `GET /api/admin/campaigns` — List recent sent email campaigns from `email_campaigns`.
 - `POST /api/admin/campaigns/preview` — Render live branded campaign preview HTML, text, subject, and opted-in recipient count.
 - `POST /api/admin/campaigns/test` — Send a `[TEST]`-prefixed campaign preview to the admin or specified test email.
-- `POST /api/admin/campaigns/send` — Send personalized segmented marketing campaign (`trip_launch`, `last_call`, `past_trip_story`, `custom_announcement`) with pooled SMTP + `List-Unsubscribe` headers and log to `email_campaigns`.
+- `POST /api/admin/campaigns/send` — Send personalized segmented marketing campaign (`trip_launch`, `last_call`, `past_trip_story`, `custom_announcement`, `custom_email`) with pooled SMTP + `List-Unsubscribe` headers and log to `email_campaigns`.
 - `POST /api/admin/campaigns/trip-launch` — Backward-compatible Trip Launch endpoint delegating to the branded template engine.
 
 ### Phase 5 (V5) — Company Settings *(Finance endpoints disabled)* `[LIVE - V5]`
