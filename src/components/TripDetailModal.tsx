@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
-  ArrowLeft,
+  X,
   MapPin,
   Calendar,
   Clock,
@@ -25,12 +26,19 @@ import {
 } from '../types/pricing';
 import { ItineraryDayCard } from '../utils/itineraryUtils';
 
-interface TripItineraryProps {
-  trip: Trip;
+interface TripDetailModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  trip: Trip | null;
   onRegister: (trip: Trip) => void;
 }
 
-export function TripItinerary({ trip, onRegister }: TripItineraryProps) {
+export const TripDetailModal: React.FC<TripDetailModalProps> = ({
+  isOpen,
+  onClose,
+  trip,
+  onRegister
+}) => {
   const [activePhotoIndex, setActivePhotoIndex] = useState(0);
 
   const allPhotos = React.useMemo(() => {
@@ -47,10 +55,30 @@ export function TripItinerary({ trip, onRegister }: TripItineraryProps) {
   }, [trip]);
 
   useEffect(() => {
-    const previousTitle = document.title;
-    document.title = `${trip.title} | Northbound by HBR`;
-    return () => { document.title = previousTitle; };
-  }, [trip.title]);
+    setActivePhotoIndex(0);
+  }, [isOpen, trip?.id]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+      if (allPhotos.length > 1 && e.key === 'ArrowLeft') {
+        setActivePhotoIndex((prev) => (prev - 1 + allPhotos.length) % allPhotos.length);
+      }
+      if (allPhotos.length > 1 && e.key === 'ArrowRight') {
+        setActivePhotoIndex((prev) => (prev + 1) % allPhotos.length);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isOpen, onClose, allPhotos.length]);
+
+  if (!isOpen || !trip) return null;
 
   const safePhotoIndex = activePhotoIndex < allPhotos.length ? activePhotoIndex : 0;
   const activePhoto = allPhotos[safePhotoIndex] || trip.image;
@@ -70,11 +98,20 @@ export function TripItinerary({ trip, onRegister }: TripItineraryProps) {
     : null;
   const groupOffer = trip.discounts?.group?.enabled ? trip.discounts.group : null;
 
-  return (
-    <main className="mx-auto max-w-4xl bg-white font-poppins">
-      <a href="/#upcoming-trips" className="inline-flex items-center gap-2 px-6 py-4 text-sm font-semibold text-slate-800"><ArrowLeft size={16} /> Upcoming expeditions</a>
-      <div>
-        <div className="divide-y divide-slate-100">
+  return createPortal(
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 md:p-6 bg-black/70 backdrop-blur-sm overflow-hidden font-poppins">
+      <div className="relative w-full max-w-4xl max-h-[calc(100dvh-1rem)] sm:max-h-[calc(100dvh-2rem)] md:max-h-[92dvh] bg-white rounded-2xl sm:rounded-3xl shadow-2xl border border-slate-100 flex flex-col overflow-hidden">
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close trip details"
+          className="absolute top-4 right-4 z-20 p-2 rounded-full bg-black/50 hover:bg-black/70 text-white transition-colors"
+        >
+          <X className="w-5 h-5" />
+        </button>
+
+        {/* Scrollable Content */}
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain divide-y divide-slate-100">
           {/* Hero Cover */}
           <div className="relative w-full h-[360px] sm:h-[480px] bg-slate-950 overflow-hidden flex items-center justify-center">
             {activePhoto && (
@@ -153,9 +190,9 @@ export function TripItinerary({ trip, onRegister }: TripItineraryProps) {
                 <MapPin className="w-3.5 h-3.5 text-[#0F162A]" />
                 <span>{trip.destination || trip.location}</span>
               </div>
-              <h1 className="font-volkhov font-bold text-2xl sm:text-3xl text-[#0F162A]">
+              <h2 className="font-volkhov font-bold text-2xl sm:text-3xl text-[#0F162A]">
                 {trip.title}
-              </h1>
+              </h2>
             </div>
             <div className="sm:text-right shrink-0">
               <span className="text-[11px] text-slate-400 block">Per Person</span>
@@ -404,11 +441,11 @@ export function TripItinerary({ trip, onRegister }: TripItineraryProps) {
         </div>
 
         {/* Sticky Footer CTA */}
-        <div className="sticky bottom-0 z-20 p-4 sm:p-5 border-t border-slate-100 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex-shrink-0 p-4 sm:p-5 border-t border-slate-100 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
           <div>
             <span className="text-xs text-slate-500 block">Price per person</span>
             <span className="font-volkhov font-bold text-lg text-[#0F162A]">
-              {earlyBirdPricing?.totalDiscount ? `PKR ${earlyBirdPricing.finalPricePerPerson.toLocaleString()}` : trip.formattedPrice || `PKR ${trip.pricePerPerson.toLocaleString()}`}
+              {trip.formattedPrice || `PKR ${trip.pricePerPerson.toLocaleString()}`}
             </span>
           </div>
 
@@ -418,11 +455,12 @@ export function TripItinerary({ trip, onRegister }: TripItineraryProps) {
             onClick={() => onRegister(trip)}
             className="inline-flex items-center space-x-2 bg-[#0F162A] hover:bg-[#1E293B] text-white text-sm font-semibold px-7 py-3 rounded-xl shadow-md transition-all active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            <span>{isClosed ? 'Registration Closed' : isSoldOut ? 'Sold Out' : 'Reserve seats'}</span>
+            <span>{isClosed ? 'Registration Closed' : isSoldOut ? 'Sold Out' : 'Register'}</span>
             {canRegister && <ArrowRight className="w-4 h-4" />}
           </button>
         </div>
       </div>
-    </main>
+    </div>,
+    document.body
   );
 };

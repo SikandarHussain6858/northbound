@@ -121,7 +121,7 @@
 ## 10. Constraints
 - **Technical:** React 18 + TypeScript + Vite frontend, Node 24 + Express + built-in `node:sqlite` backend; schema kept Postgres-portable.
 - **Business:** All pricing and financials in Pakistani Rupee (**PKR**).
-- **Design:** Preserve the public landing page's Northbound by HBR visual identity (`#0F162A` navy, Volkhov + Poppins, photographic Karakoram mountain hero).
+- **Design:** Preserve the public landing page's Northbound by HBR visual identity (`#0F162A` navy, Volkhov + Poppins, animated Karakoram mountain hero).
 
 ---
 

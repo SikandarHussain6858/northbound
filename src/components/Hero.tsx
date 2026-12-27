@@ -1,31 +1,222 @@
-import { ArrowDownRight, MapPin } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { CalendarDays, ArrowRight } from 'lucide-react';
+import { usePublicTrips } from '../services/api';
 
-export function Hero() {
+interface HeroProps {
+  onFindOutMore?: () => void;
+  onBookTrip?: (name: string, price: string) => void;
+}
+
+const AMBIENT_HERO_PHOTOS = [
+  {
+    id: 'passu',
+    label: 'Hunza & Passu Cones',
+    region: 'Karakoram Highway',
+    image: '/photos/hunza-passu.jpg'
+  },
+  {
+    id: 'skardu',
+    label: 'Skardu & Shangrila',
+    region: 'Baltistan',
+    image: '/photos/skardu-kachura.jpg'
+  },
+  {
+    id: 'fairy-meadows',
+    label: 'Fairy Meadows',
+    region: 'Nanga Parbat Base',
+    image: '/photos/fairy-meadows.jpg'
+  },
+  {
+    id: 'kumrat',
+    label: 'Kumrat Valley',
+    region: 'Upper Dir',
+    image: '/photos/kumrat-valley.jpg'
+  }
+];
+
+export const Hero: React.FC<HeroProps> = ({ onFindOutMore, onBookTrip }) => {
+  const { trips } = usePublicTrips();
+  const [ambientIndex, setAmbientIndex] = useState(0);
+  const [selectedTripIndex, setSelectedTripIndex] = useState(0);
+  const [isPaused, setIsPaused] = useState(false);
+
+  const publishedTrips = trips.filter((t) => t.status === 'Published');
+  const hasPublishedTrips = publishedTrips.length > 0;
+  const heroTrips = hasPublishedTrips ? publishedTrips.slice(0, 4) : [];
+  const safeAmbientIndex = ambientIndex < AMBIENT_HERO_PHOTOS.length ? ambientIndex : 0;
+  const safeTripIndex = selectedTripIndex < heroTrips.length ? selectedTripIndex : 0;
+  const activeTrip = hasPublishedTrips ? heroTrips[safeTripIndex] : null;
+
+  useEffect(() => {
+    if (AMBIENT_HERO_PHOTOS.length <= 1 || isPaused) return;
+    const timer = window.setInterval(() => {
+      setAmbientIndex((prev) => (prev + 1) % AMBIENT_HERO_PHOTOS.length);
+    }, 5500);
+    return () => window.clearInterval(timer);
+  }, [isPaused]);
+
+  const scrollToSubscribe = () => {
+    document.getElementById('subscribe')?.scrollIntoView({ behavior: 'smooth' });
+  };
+
   return (
-    <section className="relative isolate flex min-h-[min(78svh,580px)] items-end overflow-hidden bg-[#0F162A] text-white lg:min-h-[min(78svh,750px)]">
-      <img
-        src="/photos/hunza-passu.jpg"
-        alt="The Passu Cones in the Hunza Valley"
-        fetchPriority="high"
-        className="absolute inset-0 -z-20 h-full w-full object-cover object-center"
-      />
-      <div className="absolute inset-0 -z-10 bg-gradient-to-r from-slate-950/75 via-slate-950/35 to-transparent" />
-      <div className="absolute inset-0 -z-10 bg-gradient-to-b from-slate-950/60 via-transparent to-slate-950/40" />
-      <div className="mx-auto flex w-full max-w-[1240px] flex-wrap items-end justify-between gap-8 px-6 pb-8 pt-28 sm:px-8 lg:pb-14">
-        <div>
-          <h1 className="font-volkhov font-bold tracking-[-0.055em]">
-            <span className="block text-[clamp(4.75rem,9.5vw,9rem)] leading-none">Go north.</span>
-            <span className="mt-2 block text-[clamp(1.6rem,3.2vw,3rem)] leading-tight tracking-[-0.035em]">The Karakoram is waiting.</span>
+    <section className="relative w-full min-h-[100svh] lg:min-h-[760px] overflow-hidden bg-[#0F162A] text-white flex flex-col justify-between">
+      {/* Full-Screen Real Photography Backdrop with Crossfade + Scale Settle */}
+      <div className="absolute inset-0 z-0">
+        {AMBIENT_HERO_PHOTOS.map((slide, idx) => {
+          const isCurrent = idx === safeAmbientIndex;
+          return (
+            <div
+              key={slide.id}
+              className={`absolute inset-0 transition-all duration-700 ease-out ${
+                isCurrent ? 'opacity-100 scale-100' : 'opacity-0 scale-[1.04] pointer-events-none'
+              }`}
+            >
+              <img
+                src={slide.image}
+                alt={slide.label}
+                onError={(e) => {
+                  e.currentTarget.style.display = 'none';
+                }}
+                className="w-full h-full object-cover"
+              />
+            </div>
+          );
+        })}
+        <div className="absolute inset-0 bg-gradient-to-t from-[#0F162A] via-[#0F162A]/45 to-[#0F162A]/55" />
+      </div>
+
+      {/* Main Content */}
+      <div className="relative z-10 w-full max-w-[1240px] mx-auto px-6 sm:px-8 pt-32 sm:pt-36 pb-10 flex-1 flex flex-col justify-between">
+        <div className="max-w-[700px] my-auto py-8">
+          <h1 className="font-volkhov font-bold text-[42px] leading-[1.04] sm:text-6xl lg:text-[78px] tracking-[-0.02em] text-white">
+            Go north.
+            <span className="block mt-1">The Karakoram is waiting.</span>
           </h1>
-          <p className="mt-5 max-w-md text-base leading-relaxed text-white/95">
-            Small-group expeditions from Islamabad into the mountains of northern Pakistan, led by local guides.
+
+          <p className="mt-5 max-w-[500px] text-base sm:text-lg leading-relaxed text-white/85">
+            Small-group expeditions from Islamabad to Hunza, Skardu, Fairy Meadows, and Kumrat—with local mountain leads, warm stays, and every permit handled.
           </p>
-          <a href="#upcoming-trips" className="mt-7 inline-flex items-center gap-4 rounded-full bg-white px-6 py-3.5 text-sm font-semibold text-slate-900 hover:bg-slate-100">
-            See upcoming trips <ArrowDownRight size={18} />
-          </a>
+
+          <div className="mt-8 flex flex-wrap items-center gap-5">
+            <button
+              type="button"
+              onClick={onFindOutMore}
+              className="bg-white text-[#0F162A] hover:bg-slate-100 font-semibold text-sm sm:text-base px-7 py-3.5 rounded-full shadow-lg transition-transform hover:-translate-y-0.5 active:translate-y-0"
+            >
+              See upcoming trips
+            </button>
+          </div>
         </div>
-        <p className="flex items-center gap-2 text-sm font-medium"><MapPin size={16} /> Passu Cones, Hunza Valley</p>
+
+        {/* Bottom Interactive Switcher Rail */}
+        <div className="pt-6 border-t border-white/15">
+          {hasPublishedTrips ? (
+            <>
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
+                <span className="text-xs font-medium text-white/70">
+                  Upcoming departures — select a trip to reserve
+                </span>
+                {activeTrip && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onBookTrip?.(
+                        activeTrip.title,
+                        activeTrip.formattedPrice || 'PKR 89,000'
+                      )
+                    }
+                    className="inline-flex items-center space-x-1.5 text-xs font-semibold text-white hover:text-emerald-300 transition-colors self-start sm:self-auto"
+                  >
+                    <span>Reserve {activeTrip.destination} ({activeTrip.formattedPrice})</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              <div
+                className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5"
+                onMouseEnter={() => setIsPaused(true)}
+                onMouseLeave={() => setIsPaused(false)}
+              >
+                {heroTrips.map((trip, idx) => {
+                  const isSelected = idx === safeTripIndex;
+                  return (
+                    <button
+                      key={trip.id}
+                      type="button"
+                      onMouseEnter={() => setSelectedTripIndex(idx)}
+                      onClick={() => {
+                        setSelectedTripIndex(idx);
+                        onBookTrip?.(trip.title, trip.formattedPrice || 'PKR 89,000');
+                      }}
+                      className={`text-left p-3.5 rounded-2xl border transition-all duration-300 backdrop-blur-md ${
+                        isSelected
+                          ? 'bg-white text-[#0F162A] border-white shadow-xl'
+                          : 'bg-white/10 text-white border-white/15 hover:bg-white/20'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-volkhov font-bold text-sm truncate">
+                          {trip.destination}
+                        </span>
+                        <span
+                          className={`text-[11px] font-semibold shrink-0 ${
+                            trip.registrationOpen === false
+                              ? isSelected
+                                ? 'text-amber-700'
+                                : 'text-amber-300'
+                              : !trip.unlimitedCapacity && (trip.spotsLeft ?? 0) <= 0
+                              ? isSelected
+                                ? 'text-rose-700'
+                                : 'text-rose-300'
+                              : isSelected
+                              ? 'text-emerald-700'
+                              : 'text-emerald-300'
+                          }`}
+                        >
+                          {trip.registrationOpen === false
+                            ? 'Closed'
+                            : !trip.unlimitedCapacity && (trip.spotsLeft ?? 0) <= 0
+                            ? 'Sold out'
+                            : !trip.unlimitedCapacity && trip.spotsLeft !== null
+                            ? `${trip.spotsLeft} left`
+                            : 'Open'}
+                        </span>
+                      </div>
+                      <div
+                        className={`mt-1.5 flex items-center justify-between text-[11px] ${
+                          isSelected ? 'text-slate-600' : 'text-white/75'
+                        }`}
+                      >
+                        <span className="inline-flex items-center gap-1 truncate">
+                          <CalendarDays className="w-3 h-3 shrink-0" />
+                          <span className="truncate">{trip.dates}</span>
+                        </span>
+                        <span className="font-semibold shrink-0 ml-2">{trip.formattedPrice}</span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          ) : (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <span className="text-xs font-medium text-white/80">
+                New departures announcing soon — stay connected for early access
+              </span>
+              <button
+                type="button"
+                onClick={scrollToSubscribe}
+                className="inline-flex items-center space-x-1.5 text-xs font-semibold text-white hover:text-emerald-300 transition-colors self-start sm:self-auto"
+              >
+                <span>Stay connected</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+        </div>
       </div>
     </section>
   );
-}
+};

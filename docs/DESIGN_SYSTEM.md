@@ -4,7 +4,7 @@
 - **Style:** Editorial Alpine Luxury (Public Site) + Clean Operational Utility (Admin Panel)
 - **Mood:** Confident, crisp, mountain-inspired navy and glacier white on the public website; high-clarity slate surfaces with semantic status pills in Admin.
 - **Design Principles:**
-  - Let the single Passu Cones hero photograph and expedition photography carry visual drama; keep forms and tables quiet and legible.
+  - Let the animated Karakoram mountain hero and expedition photography carry visual drama; keep forms and tables quiet and legible.
   - Use semantic color strictly for status (Pending = Amber, Confirmed/Paid = Emerald, Cancelled/Error = Rose).
   - Respect `prefers-reduced-motion` across all public animations.
 
@@ -87,7 +87,7 @@
 
 ## 10. Cards
 - **Admin Metric / Filter Cards:** `bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 shadow-xs`.
-- **Public Trip Cards:** Landscape 3:2 photograph, departure dates and duration, per-person price, and a single itinerary link.
+- **Public Trip Cards:** `bg-white rounded-[24px] overflow-hidden border border-slate-100`, 250–280px cover image with gradient overlay, spots-left pill, and price footer.
 
 ---
 
@@ -116,7 +116,7 @@
 ## 14. Responsive Design
 - **Mobile (`< 640px`):** Single-column grids, horizontally scrollable data tables (`overflow-x-auto`), mobile drawer navigation.
 - **Tablet (`640px`–`1023px`):** 2-column grids for trip cards and metric cards.
-- **Desktop (`>= 1024px`):** Persistent Admin sidebar (`lg:pl-64`), 2–3 column public grids, photographic hero with a location caption and a single departures link.
+- **Desktop (`>= 1024px`):** Persistent Admin sidebar (`lg:pl-64`), 2–3 column public grids, full-height interactive Hero.
 
 ---
 
