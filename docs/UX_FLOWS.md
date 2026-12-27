@@ -1,8 +1,8 @@
 # UX Flows
 
 ## Flow 1 — Public Seat Reservation `[LIVE - V1]`
-1. Visitor lands on `/` and browses Hero Next Departure card, Destinations, or Upcoming Expeditions (`GET /api/trips`).
-2. Visitor clicks **Reserve Seat** (or opens a direct shareable link `/?trip=<id>` in V2).
+1. Visitor lands on `/` and follows the hero link to the season-filtered upcoming expeditions (`GET /api/trips`).
+2. Visitor opens **View itinerary** at `/trips/<id>` and selects **Reserve seats**. Existing `/?trip=<id>` links open registration directly.
 3. `ReservationModal` opens showing live `spotsLeft`, price per person, and that trip's custom questionnaire (`customFields`).
 4. Visitor enters Full Name, Phone/WhatsApp, Email, Guest Count, custom answers, and optional notes.
 5. Visitor clicks **Confirm Seat Reservation** → button shows spinner and disables inputs while `POST /api/bookings` runs.

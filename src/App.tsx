@@ -7,7 +7,7 @@ import { PastTrips } from './components/PastTrips';
 import { Testimonials } from './components/Testimonials';
 import { Subscribe } from './components/Subscribe';
 import { Footer } from './components/Footer';
-import { TripDetailModal } from './components/TripDetailModal';
+import { TripItinerary } from './components/TripItinerary';
 import { ReservationModal } from './components/ReservationModal';
 import { TrackBookingModal } from './components/TrackBookingModal';
 import { ScrollToTop } from './components/ScrollToTop';
@@ -25,22 +25,15 @@ import { AdminSettingsView } from './components/admin/AdminSettingsView';
 
 export const App: React.FC = () => {
   const [currentHash, setCurrentHash] = useState<string>(() => (typeof window !== 'undefined' ? window.location.hash : ''));
-  const [selectedDestination, setSelectedDestination] = useState<{
-    name: string;
-    price: string;
-  } | null>(null);
-
-  // Trip Detail & Reservation Modal State
-  const [detailModalOpen, setDetailModalOpen] = useState(false);
-  const [detailTripId, setDetailTripId] = useState<string | null>(null);
   const [reservationModalOpen, setReservationModalOpen] = useState(false);
   const [trackModalOpen, setTrackModalOpen] = useState(
     typeof window !== 'undefined' && window.location.hash === '#/track'
   );
   const [reservationTripId, setReservationTripId] = useState<string | null>(null);
-  const { trips: publicTrips } = usePublicTrips();
-  const detailTrip: Trip | null =
-    (detailTripId && publicTrips.find((t) => t.id === detailTripId)) || null;
+  const publicTripState = usePublicTrips();
+  const publicTrips = publicTripState.trips;
+  const itineraryId = window.location.pathname.match(/^\/trips\/([^/]+)\/?$/)?.[1];
+  const itineraryTrip = publicTrips.find((trip) => encodeURIComponent(trip.id) === itineraryId);
   const reservationTrip: Trip | null =
     (reservationTripId && publicTrips.find((t) => t.id === reservationTripId)) || null;
 
@@ -52,28 +45,6 @@ export const App: React.FC = () => {
     window.addEventListener('hashchange', handleHashChange);
     return () => window.removeEventListener('hashchange', handleHashChange);
   }, []);
-
-  const handleFindOutMore = () => {
-    document.getElementById('upcoming-trips')?.scrollIntoView({ behavior: 'smooth' });
-  };
-
-  const handleSelectTrip = (name: string, price: string) => {
-    const matched =
-      publicTrips.find(
-        (t) =>
-          t.title.toLowerCase().includes(name.toLowerCase()) ||
-          t.destination.toLowerCase().includes(name.toLowerCase()) ||
-          name.toLowerCase().includes(t.destination.toLowerCase())
-      ) || publicTrips[0];
-
-    if (matched) {
-      setReservationTripId(matched.id);
-      setReservationModalOpen(true);
-      setSelectedDestination(null);
-    } else {
-      setSelectedDestination({ name, price });
-    }
-  };
 
   // Deep-link support: /?trip=hunza-autumn scrolls to destinations and opens ReservationModal
   useEffect(() => {
@@ -118,107 +89,39 @@ export const App: React.FC = () => {
     );
   }
 
-  // --- ROUTING BRANCH 2: PUBLIC WEBSITE (Preserved 100% untouched) ---
+  if (itineraryId) {
+    if (!itineraryTrip) {
+      return (
+        <main className="mx-auto max-w-xl px-6 py-16">
+          <h1 className="font-volkhov text-3xl text-slate-900">{publicTripState.loading ? 'Loading itinerary…' : publicTripState.error || 'This expedition is unavailable.'}</h1>
+          {publicTripState.error && <button className="mt-4 underline" onClick={() => void publicTripState.refreshTrips()}>Retry</button>}
+          <a href="/#upcoming-trips" className="mt-6 block underline">Browse upcoming expeditions</a>
+        </main>
+      );
+    }
+    return (
+      <>
+        <TripItinerary trip={itineraryTrip} onRegister={() => setReservationModalOpen(true)} />
+        <ReservationModal trip={itineraryTrip} isOpen={reservationModalOpen} onClose={() => setReservationModalOpen(false)} />
+      </>
+    );
+  }
+
   return (
-    <div className="min-h-screen bg-white text-[#475569] font-poppins selection:bg-[#0F162A]/10 selection:text-[#0F162A] relative overflow-x-hidden">
-      {/* 1. Navbar with Northbound by HBR Logo */}
+    <div className="min-h-screen bg-white font-poppins text-slate-600">
       <Navbar onTrackBookingClick={() => setTrackModalOpen(true)} />
-
-      {/* 2. Lean 5-Section Editorial Flow */}
       <main>
-        <Hero
-          onFindOutMore={handleFindOutMore}
-          onBookTrip={handleSelectTrip}
-        />
-
-        <UpcomingTrips
-          onBookTrip={handleSelectTrip}
-          onSelectTrip={(t) => {
-            setDetailTripId(t.id);
-            setDetailModalOpen(true);
-          }}
-        />
-
+        <Hero />
+        <UpcomingTrips {...publicTripState} />
         <PastTrips />
-
         <BookingSteps />
-
         <Testimonials />
-
         <Subscribe />
       </main>
-
-      {/* 3. Footer */}
       <Footer onTrackBookingClick={() => setTrackModalOpen(true)} />
-
       <ScrollToTop />
-
-      {/* Public Trip Detail & Registration Flow */}
-      <TripDetailModal
-        isOpen={detailModalOpen}
-        onClose={() => setDetailModalOpen(false)}
-        trip={detailTrip}
-        onRegister={(t) => {
-          setDetailModalOpen(false);
-          setReservationTripId(t.id);
-          setReservationModalOpen(true);
-        }}
-      />
-
-      {/* Public Reservation Modal directly connected to Store & Admin Panel */}
-      <ReservationModal
-        isOpen={reservationModalOpen}
-        onClose={() => setReservationModalOpen(false)}
-        trip={reservationTrip}
-      />
-
-      <TrackBookingModal
-        isOpen={trackModalOpen}
-        onClose={() => setTrackModalOpen(false)}
-      />
-
-      {/* Destination Quick-Booking Toast Notification */}
-      {selectedDestination && !reservationModalOpen && (
-        <div className="fixed bottom-6 right-6 z-50 bg-[#0F162A] text-white p-5 rounded-2xl shadow-2xl border border-white/10 max-w-sm animate-fadeIn flex items-center justify-between space-x-4">
-          <div>
-            <p className="text-xs uppercase tracking-wider text-slate-300 font-bold">
-              Reserve Your Place
-            </p>
-            <h4 className="font-volkhov font-bold text-lg text-white">
-              {selectedDestination.name}
-            </h4>
-            <p className="text-xs text-slate-300">
-              Trip rate: {selectedDestination.price}
-            </p>
-          </div>
-          <div className="flex items-center space-x-2">
-            <button
-              onClick={() => {
-                const matched =
-                  publicTrips.find(
-                    (t) =>
-                      t.title.toLowerCase().includes(selectedDestination.name.toLowerCase()) ||
-                      t.destination.toLowerCase().includes(selectedDestination.name.toLowerCase())
-                  ) || publicTrips[0];
-                if (matched) {
-                  setReservationTripId(matched.id);
-                  setReservationModalOpen(true);
-                }
-                setSelectedDestination(null);
-              }}
-              className="bg-white hover:bg-slate-100 text-[#0F162A] text-xs font-semibold px-4 py-2.5 rounded-lg transition-colors whitespace-nowrap shadow-sm"
-            >
-              Book Now
-            </button>
-            <button
-              onClick={() => setSelectedDestination(null)}
-              className="text-slate-400 hover:text-white p-1 text-sm"
-            >
-              ✕
-            </button>
-          </div>
-        </div>
-      )}
+      <ReservationModal trip={reservationTrip} isOpen={reservationModalOpen} onClose={() => setReservationModalOpen(false)} />
+      <TrackBookingModal isOpen={trackModalOpen} onClose={() => setTrackModalOpen(false)} />
     </div>
   );
 };

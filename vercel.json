@@ -3,6 +3,10 @@
     {
       "source": "/api/(.*)",
       "destination": "/api"
+    },
+    {
+      "source": "/trips/:id",
+      "destination": "/index.html"
     }
   ]
 }
