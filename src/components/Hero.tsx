@@ -179,8 +179,6 @@ export const Hero: React.FC<HeroProps> = ({ onFindOutMore, onBookTrip }) => {
                             ? 'Closed'
                             : !trip.unlimitedCapacity && (trip.spotsLeft ?? 0) <= 0
                             ? 'Sold out'
-                            : !trip.unlimitedCapacity && trip.spotsLeft !== null
-                            ? `${trip.spotsLeft} left`
                             : 'Open'}
                         </span>
                       </div>

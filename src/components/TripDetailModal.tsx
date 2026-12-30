@@ -275,8 +275,6 @@ export const TripDetailModal: React.FC<TripDetailModalProps> = ({
                     ? 'Closed'
                     : isSoldOut
                     ? 'Sold Out'
-                    : !trip.unlimitedCapacity && trip.spotsLeft !== null
-                    ? `${trip.spotsLeft} seats left`
                     : 'Open'}
                 </span>
               </div>

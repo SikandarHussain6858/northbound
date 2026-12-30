@@ -1284,9 +1284,7 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
                       <span>{activeTrip.dates}</span>
                       <span>·</span>
                       <span className="font-semibold text-emerald-700">
-                        {!activeTrip.unlimitedCapacity && activeTrip.spotsLeft !== null
-                          ? `${activeTrip.spotsLeft} seats left`
-                          : 'Open Registration'}
+                        Open Registration
                       </span>
                     </div>
                   </div>

@@ -260,8 +260,6 @@ export const UpcomingTrips: React.FC<UpcomingTripsProps> = ({ onBookTrip, onSele
                           ? 'Registration Closed'
                           : !trip.unlimitedCapacity && (trip.spotsLeft ?? 0) <= 0
                           ? 'Sold Out'
-                          : !trip.unlimitedCapacity && trip.spotsLeft !== null
-                          ? `${trip.spotsLeft} seats left`
                           : 'Open Registration'}
                       </span>
                     </div>
@@ -337,8 +335,8 @@ export const UpcomingTrips: React.FC<UpcomingTripsProps> = ({ onBookTrip, onSele
                     >
                       {trip.registrationOpen === false
                         ? 'Responses closed'
-                        : !trip.unlimitedCapacity && trip.spotsLeft !== null
-                        ? `${trip.spotsLeft} of ${trip.totalSeats} seats available`
+                        : !trip.unlimitedCapacity && (trip.spotsLeft ?? 0) <= 0
+                        ? 'Sold out'
                         : 'Open registration'}
                     </span>
 
