@@ -1,14 +1,16 @@
 # UX Flows
 
-## Flow 1 — Public Seat Reservation `[LIVE - V1]`
+## Flow 1 — Public Seat Reservation (Solo & Group) `[LIVE - V1+]`
 1. Visitor lands on `/` and browses Hero Next Departure card, Destinations, or Upcoming Expeditions (`GET /api/trips`).
-2. Visitor clicks **Reserve Seat** (or opens a direct shareable link `/?trip=<id>` in V2).
-3. `ReservationModal` opens showing live `spotsLeft`, price per person, and that trip's custom questionnaire (`customFields`).
-4. Visitor enters Full Name, Phone/WhatsApp, Email, Guest Count, custom answers, and optional notes.
-5. Visitor clicks **Confirm Seat Reservation** → button shows spinner and disables inputs while `POST /api/bookings` runs.
-6. **Success:** Confirmation view displays `NB-YYYY-XXXX`, seats reserved, PKR total, and "Pending Review"; `spotsLeft` refreshes across the page.
-7. **Failure:** Inline rose error banner shows exact server validation message (`400`) or remaining seats (`409`).
-8. **Sold Out State:** When `spotsLeft === 0`, card button displays disabled **Sold Out** and modal submit is disabled.
+2. Visitor clicks **Reserve Seat** (or opens a direct shareable link `/?trip=<id>`).
+3. `ReservationModal` opens as an adaptive guided wizard with sticky header (live total + step progress) and `localStorage` draft auto-save per trip:
+   - **Step 1 (`Your Details` / `Group & Lead`):** Visitor picks traveler count (with one-click Group Discount pill when eligible) and enters Traveler 1 contact details + custom questionnaire.
+   - **Step 2 (`Group Members`, shown only for 2+ travelers):** Visitor fills Travelers `2–N` one at a time via a horizontal pill switcher with completion checkmarks.
+   - **Step 3 (`Payment & Confirm`):** Visitor reviews the travelers summary (with quick `Edit` links), copies IBFT payment instructions, optionally uploads an image receipt with instant thumbnail preview, acknowledges trip policy PDFs to unlock submit, and adds optional notes.
+4. Visitor clicks **Submit Registration** → button shows spinner while `POST /api/bookings` runs (with idempotency key).
+5. **Success:** Confirmation view displays `NB-YYYY-XXXX`, full registered travelers list (for groups), PKR total & savings, and "Pending"; draft is cleared and `spotsLeft` refreshes across the page. Once manually verified/approved by admin, every traveler receives their own confirmation email and personalized Boarding Pass PDF, and can also view their personalized pass via **Track My Booking**.
+6. **Failure:** Sticky footer inline rose error banner shows exact validation or server error (`400` / `409`) without scrolling away from the action buttons.
+7. **Sold Out / Closed State:** When `spotsLeft === 0` or `registrationOpen === false`, card button and modal block new submissions.
 
 ---
 

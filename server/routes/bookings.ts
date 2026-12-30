@@ -826,13 +826,35 @@ export function createPublicBookingsRouter(db: AppDatabase): Router {
         bookingReference
       );
 
-      if (!row || findMatchingParticipantIndex(row, contact) === -1) {
+      const matchedIdx = row ? findMatchingParticipantIndex(row, contact) : -1;
+      if (!row || matchedIdx === -1) {
         res.status(404).json({ error: 'No booking found matching that reference and email/phone.' });
         return;
       }
 
       const booking = await mapBookingRow(db, row);
       const trip = await getLiveTripById(db, booking.tripId);
+      const participants = Array.isArray(booking.participants) ? booking.participants : [];
+      const matched = participants[matchedIdx];
+      const matchedParticipant = {
+        index: matchedIdx,
+        total: Math.max(1, booking.numberOfParticipants || participants.length || 1),
+        name: (matched?.name && matched.name.trim()) || booking.customerName,
+        email:
+          matchedIdx === 0
+            ? matched?.email || booking.email
+            : matched?.email || undefined,
+        phoneNumber:
+          matchedIdx === 0
+            ? matched?.phoneNumber || booking.phoneNumber
+            : matched?.phoneNumber || undefined,
+        customAnswers:
+          matchedIdx === 0
+            ? matched?.customAnswers && matched.customAnswers.length > 0
+              ? matched.customAnswers
+              : booking.customAnswers || []
+            : matched?.customAnswers || []
+      };
 
       res.json({
         booking: {
@@ -853,6 +875,7 @@ export function createPublicBookingsRouter(db: AppDatabase): Router {
           specialRequests: booking.specialRequests,
           customAnswers: booking.customAnswers
         },
+        matchedParticipant,
         trip: trip
           ? {
               id: trip.id,

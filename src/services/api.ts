@@ -755,6 +755,14 @@ export const api = {
       specialRequests?: string;
       customAnswers?: CustomAnswer[];
     };
+    matchedParticipant?: {
+      index: number;
+      total: number;
+      name: string;
+      email?: string;
+      phoneNumber?: string;
+      customAnswers?: CustomAnswer[];
+    };
     trip: {
       id: string;
       title: string;

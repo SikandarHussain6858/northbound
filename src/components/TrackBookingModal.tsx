@@ -66,7 +66,12 @@ export const TrackBookingModal: React.FC<TrackBookingModalProps> = ({ isOpen, on
     onClose();
   };
 
-  const pickupAnswer = result?.booking.customAnswers?.find((a) =>
+  const activeTravelerName = result?.matchedParticipant?.name || result?.booking.customerName || '';
+  const activeCustomAnswers =
+    result?.matchedParticipant?.customAnswers && result.matchedParticipant.customAnswers.length > 0
+      ? result.matchedParticipant.customAnswers
+      : result?.booking.customAnswers;
+  const pickupAnswer = activeCustomAnswers?.find((a) =>
     a.label.toLowerCase().includes('pickup')
   );
   const pickupPoint = pickupAnswer
@@ -266,8 +271,14 @@ export const TrackBookingModal: React.FC<TrackBookingModalProps> = ({ isOpen, on
                   <div>
                     <span className="text-slate-400 block text-[11px]">Traveler</span>
                     <span className="font-semibold text-slate-900 text-sm">
-                      {result.booking.customerName}
+                      {activeTravelerName}
                     </span>
+                    {result.booking.numberOfParticipants > 1 && result.matchedParticipant && (
+                      <span className="block text-[10px] font-semibold text-emerald-700 mt-0.5">
+                        Traveler {result.matchedParticipant.index + 1} of{' '}
+                        {result.matchedParticipant.total} · Group Booking
+                      </span>
+                    )}
                   </div>
                   <div>
                     <span className="text-slate-400 block text-[11px] flex items-center space-x-1">

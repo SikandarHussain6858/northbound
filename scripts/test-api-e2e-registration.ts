@@ -1126,7 +1126,23 @@ async function runTests() {
       3
     );
 
-    // Traveler 2 can track and download their own personalized boarding pass
+    // Traveler 2 can track their booking and get personalized matchedParticipant + boarding pass
+    const guest2TrackRes = await fetch(`${baseUrl}/bookings/track`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        bookingReference: validGroupBooking.bookingReference,
+        contact: 'guest.two@example.com'
+      })
+    });
+    assert.equal(guest2TrackRes.status, 200);
+    const guest2TrackData = (await guest2TrackRes.json()) as {
+      matchedParticipant?: { index: number; total: number; name: string; email?: string };
+    };
+    assert.equal(guest2TrackData.matchedParticipant?.index, 1);
+    assert.equal(guest2TrackData.matchedParticipant?.total, 3);
+    assert.equal(guest2TrackData.matchedParticipant?.name, 'Guest Two');
+
     const guest2TrackPdfRes = await fetch(`${baseUrl}/bookings/track/boarding-pass`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
