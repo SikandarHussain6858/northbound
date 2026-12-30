@@ -20,6 +20,11 @@ function getEmbedInfo(
   const url = rawUrl.trim();
   if (!url) return null;
 
+  // Support local relative video paths such as /videos/hunza-drone.mp4
+  if (/^\/.*\.(mp4|webm|mov)(\?.*)?$/i.test(url)) {
+    return { kind: 'video', url };
+  }
+
   try {
     const parsed = new URL(url);
     const host = parsed.hostname.toLowerCase();
@@ -286,6 +291,7 @@ export const PastTrips: React.FC = () => {
                     src={embedInfo.url}
                     controls
                     playsInline
+                    preload="metadata"
                     className="w-full max-h-[480px] object-contain"
                   />
                 ) : (
