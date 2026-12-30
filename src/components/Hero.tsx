@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { CalendarDays, ArrowRight, Play, Pause } from 'lucide-react';
+import { CalendarDays, ArrowRight, Play, Pause, X } from 'lucide-react';
 import { usePublicTrips } from '../services/api';
 import { HERO_MEDIA_SLIDES } from '../data/heroMedia';
 
@@ -21,7 +21,10 @@ export const Hero: React.FC<HeroProps> = ({ onFindOutMore, onBookTrip }) => {
   const [isInView, setIsInView] = useState(true);
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
   const [saveData, setSaveData] = useState(false);
-  const [isMobileViewport, setIsMobileViewport] = useState(false);
+  const [isMobileViewport, setIsMobileViewport] = useState(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(max-width: 767px)').matches : false
+  );
+  const [isVideoModalOpen, setIsVideoModalOpen] = useState(false);
   const [readyVideoIds, setReadyVideoIds] = useState<Record<string, boolean>>({});
   const [failedVideoIds, setFailedVideoIds] = useState<Record<string, boolean>>({});
 
@@ -29,15 +32,20 @@ export const Hero: React.FC<HeroProps> = ({ onFindOutMore, onBookTrip }) => {
   const videoRefs = useRef<Record<string, HTMLVideoElement | null>>({});
   const prevActiveSlideIdRef = useRef<string | null>(null);
 
+  const imageSlides = HERO_MEDIA_SLIDES.filter((slide) => slide.type === 'image');
+  const visibleSlides =
+    isMobileViewport && imageSlides.length > 0 ? imageSlides : HERO_MEDIA_SLIDES;
+  const primaryVideoSlide = HERO_MEDIA_SLIDES.find((slide) => slide.type === 'video') || null;
+
   const publishedTrips = trips.filter((t) => t.status === 'Published');
   const hasPublishedTrips = publishedTrips.length > 0;
   const heroTrips = hasPublishedTrips ? publishedTrips.slice(0, 4) : [];
-  const safeAmbientIndex = ambientIndex < HERO_MEDIA_SLIDES.length ? ambientIndex : 0;
-  const activeSlide = HERO_MEDIA_SLIDES[safeAmbientIndex];
+  const safeAmbientIndex = ambientIndex < visibleSlides.length ? ambientIndex : 0;
+  const activeSlide = visibleSlides[safeAmbientIndex];
   const safeTripIndex = selectedTripIndex < heroTrips.length ? selectedTripIndex : 0;
   const activeTrip = hasPublishedTrips ? heroTrips[safeTripIndex] : null;
 
-  const effectivePaused = userPaused || isTripRailHovered || !isInView;
+  const effectivePaused = userPaused || isTripRailHovered || !isInView || isVideoModalOpen;
   const activeSlideIsVideo =
     activeSlide.type === 'video' &&
     !prefersReducedMotion &&
@@ -68,6 +76,16 @@ export const Hero: React.FC<HeroProps> = ({ onFindOutMore, onBookTrip }) => {
     };
   }, []);
 
+  // Close mobile drone video modal on Escape
+  useEffect(() => {
+    if (!isVideoModalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsVideoModalOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isVideoModalOpen]);
+
   // Pause hero video when scrolled out of view
   useEffect(() => {
     const el = sectionRef.current;
@@ -86,21 +104,27 @@ export const Hero: React.FC<HeroProps> = ({ onFindOutMore, onBookTrip }) => {
 
   // Auto-advance timer for image slides (or video slides in fallback/reduced-motion mode)
   useEffect(() => {
-    if (HERO_MEDIA_SLIDES.length <= 1 || effectivePaused || activeSlideIsVideo) return;
+    if (visibleSlides.length <= 1 || effectivePaused || activeSlideIsVideo) return;
 
     const timeout = window.setTimeout(() => {
-      setAmbientIndex((prev) => (prev + 1) % HERO_MEDIA_SLIDES.length);
+      setAmbientIndex((prev) => (prev + 1) % visibleSlides.length);
     }, activeSlide.durationMs ?? 5500);
 
     return () => window.clearTimeout(timeout);
-  }, [activeSlide.durationMs, activeSlideIsVideo, effectivePaused, safeAmbientIndex]);
+  }, [
+    activeSlide.durationMs,
+    activeSlideIsVideo,
+    effectivePaused,
+    safeAmbientIndex,
+    visibleSlides.length
+  ]);
 
   // Synchronize HTMLVideoElement play/pause state with active slide
   useEffect(() => {
     const slideChanged = prevActiveSlideIdRef.current !== activeSlide.id;
     prevActiveSlideIdRef.current = activeSlide.id;
 
-    HERO_MEDIA_SLIDES.forEach((slide) => {
+    visibleSlides.forEach((slide) => {
       const videoEl = videoRefs.current[slide.id];
       if (!videoEl) return;
 
@@ -119,7 +143,7 @@ export const Hero: React.FC<HeroProps> = ({ onFindOutMore, onBookTrip }) => {
         videoEl.pause();
       }
     });
-  }, [activeSlide.id, activeSlideIsVideo, effectivePaused]);
+  }, [activeSlide.id, activeSlideIsVideo, effectivePaused, visibleSlides]);
 
   const scrollToSubscribe = () => {
     document.getElementById('subscribe')?.scrollIntoView({ behavior: 'smooth' });
@@ -130,9 +154,9 @@ export const Hero: React.FC<HeroProps> = ({ onFindOutMore, onBookTrip }) => {
       ref={sectionRef}
       className="relative w-full min-h-[100svh] lg:min-h-[760px] overflow-hidden bg-[#0F162A] text-white flex flex-col justify-between"
     >
-      {/* Full-Screen Hybrid Drone Video + Aerial Photography Backdrop */}
+      {/* Full-Screen Hybrid Drone Video (Desktop/Tablet) + Aerial Photography Backdrop */}
       <div className="absolute inset-0 z-0">
-        {HERO_MEDIA_SLIDES.map((slide, idx) => {
+        {visibleSlides.map((slide, idx) => {
           const isCurrent = idx === safeAmbientIndex;
           const canRenderVideo =
             slide.type === 'video' &&
@@ -166,7 +190,7 @@ export const Hero: React.FC<HeroProps> = ({ onFindOutMore, onBookTrip }) => {
                   muted
                   playsInline
                   autoPlay={isCurrent && !effectivePaused}
-                  loop={HERO_MEDIA_SLIDES.length === 1}
+                  loop={visibleSlides.length === 1}
                   preload={isCurrent ? 'auto' : 'metadata'}
                   poster={slide.poster}
                   onCanPlay={() => {
@@ -175,8 +199,8 @@ export const Hero: React.FC<HeroProps> = ({ onFindOutMore, onBookTrip }) => {
                     );
                   }}
                   onEnded={() => {
-                    if (isCurrent && HERO_MEDIA_SLIDES.length > 1) {
-                      setAmbientIndex((prev) => (prev + 1) % HERO_MEDIA_SLIDES.length);
+                    if (isCurrent && visibleSlides.length > 1) {
+                      setAmbientIndex((prev) => (prev + 1) % visibleSlides.length);
                     }
                   }}
                   onError={() => {
@@ -199,18 +223,18 @@ export const Hero: React.FC<HeroProps> = ({ onFindOutMore, onBookTrip }) => {
       </div>
 
       {/* Main Content */}
-      <div className="relative z-10 w-full max-w-[1240px] mx-auto px-6 sm:px-8 pt-32 sm:pt-36 pb-10 flex-1 flex flex-col justify-between">
-        <div className="max-w-[700px] my-auto py-8">
-          <h1 className="font-volkhov font-bold text-[42px] leading-[1.04] sm:text-6xl lg:text-[78px] tracking-[-0.02em] text-white">
+      <div className="relative z-10 w-full max-w-[1240px] mx-auto px-6 sm:px-8 pt-28 sm:pt-36 pb-8 sm:pb-10 flex-1 flex flex-col justify-between">
+        <div className="max-w-[700px] my-auto py-6 sm:py-8">
+          <h1 className="font-volkhov font-bold text-[40px] leading-[1.04] sm:text-6xl lg:text-[78px] tracking-[-0.02em] text-white">
             Go north.
             <span className="block mt-1">The Karakoram is waiting.</span>
           </h1>
 
-          <p className="mt-5 max-w-[500px] text-base sm:text-lg leading-relaxed text-white/85">
+          <p className="mt-4 sm:mt-5 max-w-[500px] text-sm sm:text-lg leading-relaxed text-white/85">
             Small-group expeditions from Islamabad to Hunza, Skardu, Fairy Meadows, and Kumrat—with local mountain leads, warm stays, and every permit handled.
           </p>
 
-          <div className="mt-8 flex flex-wrap items-center gap-5">
+          <div className="mt-7 sm:mt-8 flex flex-wrap items-center gap-3 sm:gap-5">
             <button
               type="button"
               onClick={onFindOutMore}
@@ -218,22 +242,33 @@ export const Hero: React.FC<HeroProps> = ({ onFindOutMore, onBookTrip }) => {
             >
               See upcoming trips
             </button>
+
+            {primaryVideoSlide && (
+              <button
+                type="button"
+                onClick={() => setIsVideoModalOpen(true)}
+                className="md:hidden bg-white/15 hover:bg-white/25 text-white border border-white/25 backdrop-blur-md font-semibold text-sm px-5 py-3.5 rounded-full inline-flex items-center gap-2 transition-colors"
+              >
+                <Play className="w-3.5 h-3.5 fill-current" />
+                <span>Watch drone video</span>
+              </button>
+            )}
           </div>
         </div>
 
         {/* Minimal Editorial Media Control Bar */}
         <div className="flex items-center justify-end mb-3">
           <div className="inline-flex items-center gap-2.5 px-3 py-1.5 rounded-full bg-white/10 backdrop-blur-md border border-white/15 text-xs text-white/90">
-            {HERO_MEDIA_SLIDES.length > 1 && (
+            {visibleSlides.length > 1 && (
               <div className="flex items-center gap-1.5">
-                {HERO_MEDIA_SLIDES.map((slide, idx) => {
+                {visibleSlides.map((slide, idx) => {
                   const isCurrent = idx === safeAmbientIndex;
                   return (
                     <button
                       key={slide.id}
                       type="button"
                       onClick={() => setAmbientIndex(idx)}
-                      aria-label={`Show ${slide.label}`}
+                      aria-label={`Show slide ${idx + 1}`}
                       aria-current={isCurrent ? 'true' : undefined}
                       className={`h-1.5 rounded-full transition-all duration-300 ${
                         isCurrent ? 'w-5 bg-white' : 'w-1.5 bg-white/40 hover:bg-white/70'
@@ -256,7 +291,7 @@ export const Hero: React.FC<HeroProps> = ({ onFindOutMore, onBookTrip }) => {
         </div>
 
         {/* Bottom Interactive Switcher Rail */}
-        <div className="pt-6 border-t border-white/15">
+        <div className="pt-5 sm:pt-6 border-t border-white/15">
           {hasPublishedTrips ? (
             <>
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
@@ -281,7 +316,7 @@ export const Hero: React.FC<HeroProps> = ({ onFindOutMore, onBookTrip }) => {
               </div>
 
               <div
-                className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5"
+                className="flex overflow-x-auto snap-x snap-mandatory gap-2.5 pb-1 sm:grid sm:grid-cols-2 lg:grid-cols-4 sm:overflow-visible sm:pb-0"
                 onMouseEnter={() => setIsTripRailHovered(true)}
                 onMouseLeave={() => setIsTripRailHovered(false)}
               >
@@ -296,7 +331,7 @@ export const Hero: React.FC<HeroProps> = ({ onFindOutMore, onBookTrip }) => {
                         setSelectedTripIndex(idx);
                         onBookTrip?.(trip.title, trip.formattedPrice || 'PKR 89,000');
                       }}
-                      className={`text-left p-3.5 rounded-2xl border transition-all duration-300 backdrop-blur-md ${
+                      className={`min-w-[235px] sm:min-w-0 snap-start shrink-0 text-left p-3.5 rounded-2xl border transition-all duration-300 backdrop-blur-md ${
                         isSelected
                           ? 'bg-white text-[#0F162A] border-white shadow-xl'
                           : 'bg-white/10 text-white border-white/15 hover:bg-white/20'
@@ -361,6 +396,36 @@ export const Hero: React.FC<HeroProps> = ({ onFindOutMore, onBookTrip }) => {
           )}
         </div>
       </div>
+
+      {/* Native 16:9 Drone Video Modal (triggered from mobile) */}
+      {isVideoModalOpen && primaryVideoSlide && (
+        <div
+          className="fixed inset-0 z-50 bg-black/90 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setIsVideoModalOpen(false)}
+        >
+          <div
+            className="relative w-full max-w-3xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => setIsVideoModalOpen(false)}
+              aria-label="Close drone video"
+              className="absolute -top-12 right-0 p-2 rounded-full bg-white/15 text-white hover:bg-white/25 transition-colors"
+            >
+              <X className="w-5 h-5" />
+            </button>
+            <video
+              src={primaryVideoSlide.src}
+              poster={primaryVideoSlide.poster}
+              controls
+              autoPlay
+              playsInline
+              className="w-full aspect-video rounded-2xl bg-black shadow-2xl object-contain"
+            />
+          </div>
+        </div>
+      )}
     </section>
   );
 };
