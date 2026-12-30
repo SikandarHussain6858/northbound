@@ -119,21 +119,49 @@ function isFieldSingleChoice(type: TripCustomField['type']): boolean {
   return type === 'multiple_choice' || type === 'dropdown' || type === 'select';
 }
 
-function verifyTrackContact(row: BookingRow, contact: string): boolean {
-  const emailMatch = row.email.trim().toLowerCase() === contact.toLowerCase();
+function findMatchingParticipantIndex(row: BookingRow, contact: string): number {
+  const normalizedContact = contact.trim().toLowerCase();
   const normalizePhoneDigits = (raw: string): string => {
     const digits = raw.replace(/\D/g, '');
     if (digits.startsWith('0') && digits.length >= 10) return `92${digits.slice(1)}`;
     return digits;
   };
-  const rowDigits = normalizePhoneDigits(row.phone_number);
   const contactDigits = normalizePhoneDigits(contact);
-  const phoneMatch =
-    contactDigits.length >= 7 &&
-    (rowDigits === contactDigits ||
-      rowDigits.endsWith(contactDigits) ||
-      contactDigits.endsWith(rowDigits));
-  return emailMatch || phoneMatch;
+
+  const matchesContact = (candidateEmail?: string | null, candidatePhone?: string | null): boolean => {
+    const emailMatch =
+      Boolean(candidateEmail) && candidateEmail!.trim().toLowerCase() === normalizedContact;
+    const rowDigits = candidatePhone ? normalizePhoneDigits(candidatePhone) : '';
+    const phoneMatch =
+      contactDigits.length >= 7 &&
+      rowDigits.length >= 7 &&
+      (rowDigits === contactDigits ||
+        rowDigits.endsWith(contactDigits) ||
+        contactDigits.endsWith(rowDigits));
+    return emailMatch || phoneMatch;
+  };
+
+  if (matchesContact(row.email, row.phone_number)) {
+    return 0;
+  }
+
+  try {
+    const parsed = JSON.parse(row.participants_json || '[]') as Array<{
+      email?: string;
+      phoneNumber?: string;
+    }>;
+    if (Array.isArray(parsed)) {
+      for (let i = 0; i < parsed.length; i++) {
+        if (matchesContact(parsed[i]?.email, parsed[i]?.phoneNumber)) {
+          return i;
+        }
+      }
+    }
+  } catch {
+    // Ignore malformed participants_json
+  }
+
+  return -1;
 }
 
 export function createPublicBookingsRouter(db: AppDatabase): Router {
@@ -434,7 +462,7 @@ export function createPublicBookingsRouter(db: AppDatabase): Router {
                 `${guestLabel}: Please enter a valid phone or WhatsApp number.`
               );
             }
-            if (guestEmail && !EMAIL_RE.test(guestEmail)) {
+            if (!EMAIL_RE.test(guestEmail)) {
               throw new HttpError(
                 400,
                 `${guestLabel}: Please enter a valid email address.`
@@ -449,7 +477,7 @@ export function createPublicBookingsRouter(db: AppDatabase): Router {
             participants.push({
               name: guestName,
               phoneNumber: guestPhone,
-              ...(guestEmail ? { email: guestEmail } : {}),
+              email: guestEmail,
               customAnswers: guestFormattedAnswers
             });
           }
@@ -605,45 +633,63 @@ export function createPublicBookingsRouter(db: AppDatabase): Router {
           );
         }
 
-        // Auto-upsert permanent customer record
-        const normalizedEmail = email.trim().toLowerCase();
-        const existingCustomer = await tx.get<{ id: string }>(
-          'SELECT id FROM customers WHERE email = ?',
-          normalizedEmail
-        );
+        // Auto-upsert permanent customer records for lead + all group travelers with valid emails
+        const seenCustomerEmails = new Set<string>();
+        const travelersToUpsert = [
+          { name: customerName, phone: phoneNumber, email },
+          ...participants
+            .slice(1)
+            .filter((p) => p.email && EMAIL_RE.test(p.email))
+            .map((p) => ({
+              name: p.name,
+              phone: p.phoneNumber || phoneNumber,
+              email: p.email!
+            }))
+        ];
 
-        if (existingCustomer) {
-          await tx.run(
-            `
-            UPDATE customers
-            SET full_name = ?, phone_number = ?, trips_count = trips_count + 1,
-                last_trip_id = ?, last_trip_title = ?, updated_at = ?
-            WHERE id = ?
-          `,
-            customerName,
-            phoneNumber,
-            trip.id,
-            trip.title,
-            now,
-            existingCustomer.id
+        for (const t of travelersToUpsert) {
+          const normalizedEmail = t.email.trim().toLowerCase();
+          if (seenCustomerEmails.has(normalizedEmail)) continue;
+          seenCustomerEmails.add(normalizedEmail);
+
+          const existingCustomer = await tx.get<{ id: string }>(
+            'SELECT id FROM customers WHERE email = ?',
+            normalizedEmail
           );
-        } else {
-          await tx.run(
-            `
-            INSERT INTO customers (
-              id, full_name, email, phone_number, source, marketing_opt_in,
-              trips_count, last_trip_id, last_trip_title, tags_json, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, 'booking', 1, 1, ?, ?, '[]', ?, ?)
-          `,
-            `cust_${crypto.randomUUID().slice(0, 12)}`,
-            customerName,
-            normalizedEmail,
-            phoneNumber,
-            trip.id,
-            trip.title,
-            now,
-            now
-          );
+
+          if (existingCustomer) {
+            await tx.run(
+              `
+              UPDATE customers
+              SET full_name = ?, phone_number = ?, trips_count = trips_count + 1,
+                  last_trip_id = ?, last_trip_title = ?, updated_at = ?
+              WHERE id = ?
+            `,
+              t.name,
+              t.phone,
+              trip.id,
+              trip.title,
+              now,
+              existingCustomer.id
+            );
+          } else {
+            await tx.run(
+              `
+              INSERT INTO customers (
+                id, full_name, email, phone_number, source, marketing_opt_in,
+                trips_count, last_trip_id, last_trip_title, tags_json, created_at, updated_at
+              ) VALUES (?, ?, ?, ?, 'booking', 1, 1, ?, ?, '[]', ?, ?)
+            `,
+              `cust_${crypto.randomUUID().slice(0, 12)}`,
+              t.name,
+              normalizedEmail,
+              t.phone,
+              trip.id,
+              trip.title,
+              now,
+              now
+            );
+          }
         }
 
         return { bookingId, trip };
@@ -780,7 +826,7 @@ export function createPublicBookingsRouter(db: AppDatabase): Router {
         bookingReference
       );
 
-      if (!row || !verifyTrackContact(row, contact)) {
+      if (!row || findMatchingParticipantIndex(row, contact) === -1) {
         res.status(404).json({ error: 'No booking found matching that reference and email/phone.' });
         return;
       }
@@ -846,7 +892,8 @@ export function createPublicBookingsRouter(db: AppDatabase): Router {
         bookingReference
       );
 
-      if (!row || !verifyTrackContact(row, contact)) {
+      const matchedIdx = row ? findMatchingParticipantIndex(row, contact) : -1;
+      if (!row || matchedIdx === -1) {
         res.status(404).json({ error: 'No booking found matching that reference and email/phone.' });
         return;
       }
@@ -860,7 +907,7 @@ export function createPublicBookingsRouter(db: AppDatabase): Router {
 
       const booking = await mapBookingRow(db, row);
       const trip = await getLiveTripById(db, booking.tripId);
-      const { filename, buffer } = await getOrCreateBoardingPassPdf(db, booking, trip);
+      const { filename, buffer } = await getOrCreateBoardingPassPdf(db, booking, trip, matchedIdx);
 
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);

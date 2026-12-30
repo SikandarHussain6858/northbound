@@ -256,23 +256,93 @@ export async function sendBookingEmail(
   trip?: Trip | null
 ): Promise<EmailDeliveryResult> {
   const settings = await getCompanySettings(db);
-  const rendered =
-    template === 'booking_pending'
-      ? buildBookingPendingEmail({ booking, trip, settings })
-      : template === 'booking_rejected'
-      ? buildBookingRejectedEmail({ booking, trip, settings })
-      : buildBookingConfirmedEmail({ booking, trip, settings });
-
-  const attachments: EmailAttachment[] = [];
 
   if (template === 'booking_confirmed' && booking.bookingStatus === 'Confirmed') {
-    const bp = await getOrCreateBoardingPassPdf(db, booking, trip);
-    attachments.push({
-      filename: bp.filename,
-      content: bp.buffer,
-      contentType: 'application/pdf'
-    });
+    const rawParticipants =
+      booking.participants && booking.participants.length > 0
+        ? booking.participants
+        : [{ name: booking.customerName, email: booking.email, phoneNumber: booking.phoneNumber }];
+    const totalTravelers = rawParticipants.length;
+
+    const recipients = rawParticipants
+      .map((p, idx) => ({
+        idx,
+        name: p.name?.trim() || booking.customerName,
+        email: p.email?.trim() || (idx === 0 ? booking.email : '')
+      }))
+      .filter((r) => Boolean(r.email));
+
+    let firstSuccess: EmailDeliveryResult | null = null;
+    let lastResult: EmailDeliveryResult | null = null;
+
+    for (const recipient of recipients) {
+      const bp = await getOrCreateBoardingPassPdf(db, booking, trip, recipient.idx);
+      const rendered = buildBookingConfirmedEmail({
+        booking,
+        trip,
+        settings,
+        participant: {
+          name: recipient.name,
+          email: recipient.email,
+          index: recipient.idx,
+          total: totalTravelers
+        }
+      });
+
+      const result = await deliverEmail({
+        to: recipient.email,
+        replyTo: settings.contactEmail || undefined,
+        subject: rendered.subject,
+        html: rendered.html,
+        text: rendered.text,
+        attachments: [
+          {
+            filename: bp.filename,
+            content: bp.buffer,
+            contentType: 'application/pdf'
+          }
+        ]
+      });
+
+      await db.run(
+        `
+        INSERT INTO email_logs (
+          booking_id, recipient_email, template, subject, status, provider, error_message, attachment_name, attempts, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `,
+        booking.id,
+        recipient.email,
+        template,
+        rendered.subject,
+        result.status,
+        result.provider,
+        result.error ?? null,
+        result.attachmentName ?? null,
+        result.attempts,
+        new Date().toISOString()
+      );
+
+      lastResult = result;
+      if (!firstSuccess && (result.status === 'sent' || result.status === 'logged')) {
+        firstSuccess = result;
+      }
+    }
+
+    return (
+      firstSuccess ||
+      lastResult || {
+        status: 'failed',
+        provider: 'console',
+        error: 'No valid recipient emails found for booking.',
+        attempts: 1
+      }
+    );
   }
+
+  const rendered =
+    template === 'booking_rejected'
+      ? buildBookingRejectedEmail({ booking, trip, settings })
+      : buildBookingPendingEmail({ booking, trip, settings });
 
   const now = new Date().toISOString();
   const result = await deliverEmail({
@@ -280,8 +350,7 @@ export async function sendBookingEmail(
     replyTo: settings.contactEmail || undefined,
     subject: rendered.subject,
     html: rendered.html,
-    text: rendered.text,
-    attachments: attachments.length > 0 ? attachments : undefined
+    text: rendered.text
   });
 
   await db.run(

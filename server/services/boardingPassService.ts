@@ -4,9 +4,18 @@ import type { AppDatabase } from '../db.js';
 import type { Booking } from '../../src/types/booking.js';
 import type { Trip } from '../../src/types/trip.js';
 
+export interface BoardingPassTraveler {
+  name: string;
+  email?: string;
+  phoneNumber?: string;
+  index: number;
+  total: number;
+}
+
 export async function generateBoardingPassPdf(
   booking: Booking,
-  trip?: Trip | null
+  trip?: Trip | null,
+  traveler?: BoardingPassTraveler
 ): Promise<Buffer> {
   if (booking.bookingStatus !== 'Confirmed') {
     throw new Error('Boarding passes can only be generated for Confirmed bookings.');
@@ -17,10 +26,16 @@ export async function generateBoardingPassPdf(
   const departureDate = trip?.departureDate || 'TBD';
   const returnDate = trip?.returnDate || 'TBD';
 
+  const travelerName = traveler?.name?.trim() || booking.customerName;
+  const travelerEmail = traveler?.email?.trim() || booking.email;
+  const travelerPhone = traveler?.phoneNumber?.trim() || booking.phoneNumber;
+  const isGroupPass = Boolean(traveler && traveler.total > 1);
+
   const qrPayload = JSON.stringify({
     issuer: 'Northbound by HBR',
     bookingId: booking.bookingReference,
-    participant: booking.customerName,
+    participant: travelerName,
+    ...(isGroupPass ? { traveler: `${traveler!.index + 1}/${traveler!.total}` } : {}),
     trip: tripName,
     destination,
     departureDate,
@@ -46,7 +61,7 @@ export async function generateBoardingPassPdf(
       info: {
         Title: `Northbound Boarding Pass - ${booking.bookingReference}`,
         Author: 'Northbound by HBR',
-        Subject: `Expedition Boarding Pass for ${booking.customerName}`
+        Subject: `Expedition Boarding Pass for ${travelerName}`
       }
     });
 
@@ -126,7 +141,7 @@ export async function generateBoardingPassPdf(
       .fillColor('#0F162A')
       .font('Helvetica-Bold')
       .fontSize(18)
-      .text(booking.customerName, leftX, contentY + 15, { width: 230 });
+      .text(travelerName, leftX, contentY + 15, { width: 230 });
 
     doc
       .fillColor('#64748B')
@@ -162,7 +177,9 @@ export async function generateBoardingPassPdf(
       .font('Helvetica-Bold')
       .fontSize(14)
       .text(
-        `${booking.numberOfParticipants} ${booking.numberOfParticipants === 1 ? 'Participant' : 'Participants'}  ·  ${booking.formattedAmount}`,
+        isGroupPass
+          ? `Traveler ${traveler!.index + 1} of ${traveler!.total}  ·  Group Booking`
+          : `${booking.numberOfParticipants} ${booking.numberOfParticipants === 1 ? 'Participant' : 'Participants'}  ·  ${booking.formattedAmount}`,
         col2X,
         row2Y + 15,
         { width: 260 }
@@ -206,7 +223,7 @@ export async function generateBoardingPassPdf(
       .fillColor('#0F162A')
       .font('Helvetica')
       .fontSize(11)
-      .text(`${booking.email}   |   ${booking.phoneNumber}`, leftX + 16, row4Y + 32, {
+      .text(`${travelerEmail}   |   ${travelerPhone}`, leftX + 16, row4Y + 32, {
         width: dividerX - leftX - 56
       });
 
@@ -287,30 +304,48 @@ export async function generateBoardingPassPdf(
 export async function getOrCreateBoardingPassPdf(
   db: AppDatabase,
   booking: Booking,
-  trip?: Trip | null
+  trip?: Trip | null,
+  participantIndex = 0
 ): Promise<{ fileId: string; filename: string; buffer: Buffer }> {
   if (booking.bookingStatus !== 'Confirmed') {
     throw new Error('Boarding passes are only available for Confirmed bookings.');
   }
 
-  const filename = `boarding-pass-${booking.bookingReference}.pdf`;
+  const participantCount = booking.participants?.length || 0;
+  const total = Math.max(1, participantCount || booking.numberOfParticipants || 1);
+  const safeIndex = participantIndex >= 0 && participantIndex < participantCount ? participantIndex : 0;
+  const participant = participantCount > 0 ? booking.participants[safeIndex] : undefined;
 
-  if (booking.boardingPassFileId) {
+  const traveler: BoardingPassTraveler = {
+    name: participant?.name?.trim() || booking.customerName,
+    email: participant?.email?.trim() || booking.email,
+    phoneNumber: participant?.phoneNumber?.trim() || booking.phoneNumber,
+    index: safeIndex,
+    total
+  };
+
+  const isLead = safeIndex === 0;
+  const filename = isLead
+    ? `boarding-pass-${booking.bookingReference}.pdf`
+    : `boarding-pass-${booking.bookingReference}-traveler-${safeIndex + 1}.pdf`;
+  const fileId = isLead ? `bp_${booking.id}` : `bp_${booking.id}_p${safeIndex + 1}`;
+
+  const lookupId = isLead && booking.boardingPassFileId ? booking.boardingPassFileId : fileId;
+  if ((isLead && booking.boardingPassFileId) || !isLead) {
     const existing = await db.get<{ data: Uint8Array | ArrayBuffer }>(
       "SELECT data FROM media_files WHERE id = ? AND bucket = 'boarding_passes'",
-      booking.boardingPassFileId
+      lookupId
     );
     if (existing?.data) {
       const buffer =
         existing.data instanceof ArrayBuffer
           ? Buffer.from(existing.data)
           : Buffer.from(existing.data);
-      return { fileId: booking.boardingPassFileId, filename, buffer };
+      return { fileId: lookupId, filename, buffer };
     }
   }
 
-  const buffer = await generateBoardingPassPdf(booking, trip);
-  const fileId = `bp_${booking.id}`;
+  const buffer = await generateBoardingPassPdf(booking, trip, traveler);
   const now = new Date().toISOString();
 
   await db.run(
@@ -325,11 +360,13 @@ export async function getOrCreateBoardingPassPdf(
     now
   );
 
-  await db.run(
-    'UPDATE bookings SET boarding_pass_file_id = ? WHERE id = ?',
-    fileId,
-    booking.id
-  );
+  if (isLead) {
+    await db.run(
+      'UPDATE bookings SET boarding_pass_file_id = ? WHERE id = ?',
+      fileId,
+      booking.id
+    );
+  }
 
   return { fileId, filename, buffer };
 }

@@ -941,6 +941,7 @@ async function runTests() {
           {
             name: 'Guest Three',
             phoneNumber: '+92 300 1110003',
+            email: 'guest.three@example.com',
             customAnswers: [
               { fieldId: 'cnic', label: 'CNIC Number', value: '35201-0000003-3' },
               { fieldId: 'gender', label: 'Gender', value: 'Male' }
@@ -950,6 +951,39 @@ async function runTests() {
       })
     });
     assert.equal(missingGuestFieldRes.status, 400);
+
+    // Missing email for Traveler 2 returns 400
+    const missingGuestEmailRes = await fetch(`${baseUrl}/bookings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        tripId: perTravelerTrip.id,
+        customerName: 'Lead One',
+        phoneNumber: '+92 300 1110001',
+        email: 'lead.one@example.com',
+        numberOfParticipants: 2,
+        participants: [
+          {
+            name: 'Lead One',
+            phoneNumber: '+92 300 1110001',
+            email: 'lead.one@example.com',
+            customAnswers: [
+              { fieldId: 'cnic', label: 'CNIC Number', value: '35201-0000001-1' },
+              { fieldId: 'gender', label: 'Gender', value: 'Male' }
+            ]
+          },
+          {
+            name: 'Guest Two',
+            phoneNumber: '+92 300 1110002',
+            customAnswers: [
+              { fieldId: 'cnic', label: 'CNIC Number', value: '35201-0000002-2' },
+              { fieldId: 'gender', label: 'Gender', value: 'Female' }
+            ]
+          }
+        ]
+      })
+    });
+    assert.equal(missingGuestEmailRes.status, 400);
 
     // Valid 3-traveler registration stores all 3 travelers' individual details & answers
     const validGroupRes = await fetch(`${baseUrl}/bookings`, {
@@ -983,6 +1017,7 @@ async function runTests() {
           {
             name: 'Guest Three',
             phoneNumber: '+92 300 1110003',
+            email: 'guest.three@example.com',
             customAnswers: [
               { fieldId: 'cnic', label: 'CNIC Number', value: '35201-0000003-3' },
               { fieldId: 'gender', label: 'Gender', value: 'Male' }
@@ -994,10 +1029,13 @@ async function runTests() {
     assert.equal(validGroupRes.status, 201);
     const { booking: validGroupBooking } = (await validGroupRes.json()) as {
       booking: {
+        id: string;
+        bookingReference: string;
         totalBookingAmount: number;
         participants: Array<{
           name: string;
           phoneNumber?: string;
+          email?: string;
           customAnswers?: Array<{ fieldId: string; value: string }>;
         }>;
       };
@@ -1030,7 +1068,77 @@ async function runTests() {
     assert.equal(groupSheet.getRow(3).getCell(4).value, '35201-0000002-2');
     assert.equal(groupSheet.getRow(4).getCell(1).value, 'Guest Three');
     assert.equal(groupSheet.getRow(4).getCell(4).value, '35201-0000003-3');
-    console.log('✓ Per-traveler group details validation, storage & multi-row Excel export verified');
+
+    // Approving 3-traveler group booking sends 3 individual confirmation emails with individual boarding passes
+    const approveGroupRes = await fetch(
+      `${baseUrl}/admin/bookings/${validGroupBooking.id}/approve`,
+      {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ note: 'Group payment verified' })
+      }
+    );
+    assert.equal(approveGroupRes.status, 200);
+    const { booking: approvedGroupBooking } = (await approveGroupRes.json()) as {
+      booking: {
+        bookingStatus: string;
+        emailLogs: Array<{
+          template: string;
+          recipientEmail: string;
+          attachmentName?: string;
+        }>;
+      };
+    };
+    assert.equal(approvedGroupBooking.bookingStatus, 'Confirmed');
+    const confirmedGroupLogs = approvedGroupBooking.emailLogs.filter(
+      (l) => l.template === 'booking_confirmed'
+    );
+    assert.equal(confirmedGroupLogs.length, 3);
+    assert.deepEqual(
+      confirmedGroupLogs.map((l) => l.recipientEmail).sort(),
+      ['guest.three@example.com', 'guest.two@example.com', 'lead.one@example.com']
+    );
+    const groupAttachments = confirmedGroupLogs.map((l) => l.attachmentName).sort();
+    assert.deepEqual(
+      groupAttachments,
+      [
+        `boarding-pass-${validGroupBooking.bookingReference}-traveler-2.pdf`,
+        `boarding-pass-${validGroupBooking.bookingReference}-traveler-3.pdf`,
+        `boarding-pass-${validGroupBooking.bookingReference}.pdf`
+      ].sort()
+    );
+
+    // Re-approving does not send duplicate confirmation emails
+    const reApproveGroupRes = await fetch(
+      `${baseUrl}/admin/bookings/${validGroupBooking.id}/approve`,
+      {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ note: 'Duplicate approval check' })
+      }
+    );
+    assert.equal(reApproveGroupRes.status, 200);
+    const { booking: reApprovedGroupBooking } = (await reApproveGroupRes.json()) as {
+      booking: { emailLogs: Array<{ template: string }> };
+    };
+    assert.equal(
+      reApprovedGroupBooking.emailLogs.filter((l) => l.template === 'booking_confirmed').length,
+      3
+    );
+
+    // Traveler 2 can track and download their own personalized boarding pass
+    const guest2TrackPdfRes = await fetch(`${baseUrl}/bookings/track/boarding-pass`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        bookingReference: validGroupBooking.bookingReference,
+        contact: 'guest.two@example.com'
+      })
+    });
+    assert.equal(guest2TrackPdfRes.status, 200);
+    const guest2PdfBytes = Buffer.from(await guest2TrackPdfRes.arrayBuffer());
+    assert.equal(guest2PdfBytes.subarray(0, 5).toString('ascii'), '%PDF-');
+    console.log('✓ Per-traveler group details validation, storage, individual confirmation emails/boarding passes & multi-row Excel export verified');
 
     // Archive trip
     const archiveRes = await fetch(`${baseUrl}/admin/trips/${draftTrip.id}/status`, {

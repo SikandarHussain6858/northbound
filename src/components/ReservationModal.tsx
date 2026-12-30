@@ -382,6 +382,11 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
           setValidationError(`${label}: Please enter a valid phone or WhatsApp number.`);
           return;
         }
+        const trimmedGuestEmail = guest.email.trim();
+        if (!trimmedGuestEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedGuestEmail)) {
+          setValidationError(`${label}: Please enter a valid email address.`);
+          return;
+        }
         const guestFieldErr = validateFieldsForTraveler(
           guest.customAnswers,
           guest.fileUploads,
@@ -1176,10 +1181,11 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
 
                             <div>
                               <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                                Email Address <span className="text-slate-400 font-normal">(Optional)</span>
+                                Email Address <span className="text-rose-500">*</span>
                               </label>
                               <input
                                 type="email"
+                                required
                                 value={guest.email}
                                 onChange={(e) => updateGuestField(gIdx, 'email', e.target.value)}
                                 placeholder="traveler@domain.com"
@@ -1244,10 +1250,11 @@ export const ReservationModal: React.FC<ReservationModalProps> = ({
                       </div>
                       <div>
                         <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                          Email Address <span className="text-slate-400 font-normal">(Optional)</span>
+                          Email Address <span className="text-rose-500">*</span>
                         </label>
                         <input
                           type="email"
+                          required
                           value={guest.email}
                           onChange={(e) => updateGuestField(gIdx, 'email', e.target.value)}
                           placeholder="traveler@domain.com"

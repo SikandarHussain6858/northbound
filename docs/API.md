@@ -32,7 +32,7 @@
 - **Request Body:** `{ tripId, customerName, phoneNumber, email, numberOfParticipants, specialRequests?, customAnswers? }`
 - **Success (`201`):** `{ "booking": Booking, "tripSpotsLeft": number }` (includes server-computed `pricingBreakdown` when discounts apply).
 - **Errors:** `400` (validation / missing custom field), `404` (trip not found/unpublished), `409` (insufficient seats / sold out)
-- **Side Effects:** Inserts into `bookings` + `booking_audit_logs` inside `BEGIN IMMEDIATE`. *(V2: optional Google Sheet append; V3: sends Pending email; V4: upserts `customers`.)*
+- **Side Effects:** Inserts into `bookings` + `booking_audit_logs` inside `BEGIN IMMEDIATE`. Requires a valid email for every traveler in group bookings (`participants`), and upserts all travelers with valid emails into `customers`. *(V2: optional Google Sheet append; V3: sends Pending email; V4: upserts `customers`.)*
 
 ### `POST /api/admin/login`
 - **Purpose:** Authenticate admin email/password and issue 24-hour Bearer token.
@@ -90,14 +90,14 @@
 ### Phase 3 (V3) — Payment Verification, Automated Emails & WhatsApp Handoff `[LIVE - V3]`
 - `POST /api/bookings/:bookingReference/payment-proof` — Public endpoint for customer to upload IBFT receipt image (`JPG`, `PNG`, `WEBP`, `<= 3 MB`, base64 JSON) and/or transaction reference ID.
 - `GET /api/admin/uploads/receipts/:filename` — Admin-protected receipt preview.
-- `POST /api/admin/bookings/:id/verify-payment` — 1-click **Verify Payment & Confirm** → sets `Paid` + `Confirmed`, records `payment_transactions` row if unpaid, appends audit log, triggers Confirmation Email with `whatsappGroupLink`.
+- `POST /api/admin/bookings/:id/verify-payment` — 1-click **Verify Payment & Confirm** → sets `Paid` + `Confirmed`, records `payment_transactions` row if unpaid, appends audit log, generates individual PDF Boarding Passes and sends personalized Confirmation Emails to every traveler in the booking (with `whatsappGroupLink`).
 - `POST /api/admin/bookings/:id/resend-email` — Manually resend Pending or Confirmed email.
 - `GET /api/admin/trips/:id/confirmed-phones` — Returns formatted Pakistani (`+92...`) phone list for confirmed passengers.
 
 ### Phase 4 (V4) — Permanent Traveler Database & Marketing `[LIVE - V4]`
 - `POST /api/subscribers` — Public newsletter subscription endpoint wired to `Subscribe.tsx`, saved into `customers` (`source = 'newsletter'`) and sends a branded Welcome email to fresh signups.
 - `GET /api/unsubscribe?token=...` & `POST /api/unsubscribe?token=...` — One-click HMAC-signed unsubscribe endpoint (`marketing_opt_in = 0`) + `POST /api/unsubscribe/resubscribe?token=...` undo handler.
-- `POST /api/bookings/track` — Public self-service booking tracker (`{ bookingReference, contact }`); verifies email or phone before returning booking details, boarding pass itinerary, and (only when `Confirmed`) `whatsappGroupLink`.
+- `POST /api/bookings/track` — Public self-service booking tracker (`{ bookingReference, contact }`); verifies lead or any group traveler's email/phone before returning booking details, individual boarding pass download, and (only when `Confirmed`) `whatsappGroupLink`.
 - `GET /api/admin/customers` — Filterable Traveler & Subscriber directory (`?segment=`, `?destination=`, `?search=`).
 - `GET /api/admin/customers/broadcast.csv` — Export filtered WhatsApp Broadcast contact list CSV.
 - `GET /api/admin/campaigns` — List recent sent email campaigns from `email_campaigns`.

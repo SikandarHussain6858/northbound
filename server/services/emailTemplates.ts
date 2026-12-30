@@ -432,10 +432,17 @@ export function buildBookingConfirmedEmail(params: {
   booking: Booking;
   trip?: Trip | null;
   settings: CompanySettings;
+  participant?: {
+    name: string;
+    email?: string;
+    index?: number;
+    total?: number;
+  };
 }): RenderedEmail {
-  const { booking, trip, settings } = params;
+  const { booking, trip, settings, participant } = params;
   const publicUrl = getPublicAppUrl();
-  const name = escapeHtml(booking.customerName);
+  const recipientName = participant?.name?.trim() || booking.customerName;
+  const name = escapeHtml(recipientName);
   const ref = escapeHtml(booking.bookingReference);
   const tripTitle = escapeHtml(trip?.title || booking.tripTitle);
   const destination = escapeHtml(trip?.destination || trip?.location || 'Northern Pakistan');
@@ -467,6 +474,11 @@ export function buildBookingConfirmedEmail(params: {
       <tr>
         <td style="padding:16px 18px;font-size:13px;line-height:1.7;color:#065F46;">
           <div><strong>Booking ID:</strong> <span style="font-family:monospace;">${ref}</span></div>
+          ${
+            participant && participant.total && participant.total > 1
+              ? `<div><strong>Traveler:</strong> ${name} (Traveler ${(participant.index ?? 0) + 1} of ${participant.total})</div>`
+              : ''
+          }
           <div><strong>Expedition:</strong> ${tripTitle}</div>
           <div><strong>Destination:</strong> ${destination}</div>
           <div><strong>Dates:</strong> ${datesLabel}</div>
@@ -500,7 +512,7 @@ export function buildBookingConfirmedEmail(params: {
     settings,
     eyebrow: 'Booking Confirmed',
     eyebrowTone: 'emerald',
-    headline: `Your Expedition is Confirmed, ${booking.customerName.split(' ')[0]}!`,
+    headline: `Your Expedition is Confirmed, ${recipientName.split(' ')[0]}!`,
     heroImage: toAbsoluteUrl(trip?.image),
     heroAlt: trip?.title || booking.tripTitle,
     bodyHtml,
@@ -511,8 +523,11 @@ export function buildBookingConfirmedEmail(params: {
   });
 
   const text = [
-    `Your Expedition is Confirmed, ${booking.customerName}!`,
+    `Your Expedition is Confirmed, ${recipientName}!`,
     `Booking ID: ${booking.bookingReference}`,
+    participant && participant.total && participant.total > 1
+      ? `Traveler: ${recipientName} (Traveler ${(participant.index ?? 0) + 1} of ${participant.total})`
+      : '',
     `Trip: ${trip?.title || booking.tripTitle}`,
     `Dates: ${trip?.departureDate && trip?.returnDate ? `${trip.departureDate} to ${trip.returnDate}` : trip?.dates || 'Confirmed dates'}`,
     `Total Paid: ${booking.formattedAmount}`,
